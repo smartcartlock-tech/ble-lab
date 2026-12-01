@@ -4,6 +4,7 @@ const http=require('http'), fs=require('fs'), path=require('path'), crypto=requi
 const {WebSocketServer}=require('ws');
 const PORT=process.env.PORT||8080;
 const ALLOW_WRITE=process.env.ALLOW_WRITE==='1'; // phase 1: off
+const ARM_TTL=10*60e3, MAXW=20, MAXHEX=20;
 const TTL=2*3600e3, MAXS=5, MAXF=20000, MAXB=64*1024;
 const sessions=new Map();
 const fails=new Map();
@@ -40,14 +41,23 @@ const srv=http.createServer(async(req,res)=>{
     if(url.pathname==='/api/frames'){
       const s=opAuth(req,url); if(!s) return json(res,403,{error:'auth'});
       const since=+url.searchParams.get('since')||0;
-      return json(res,200,{frames:s.frames.filter(f=>f.n>since).slice(0,2000),last:s.n,phone:!!s.phone,expires:s.exp});
+      return json(res,200,{frames:s.frames.filter(f=>f.n>since).slice(0,2000),last:s.n,phone:!!s.phone,expires:s.exp,armed:!!(s.armUntil&&s.armUntil>Date.now()),writes:s.writes||0,allow_write:ALLOW_WRITE});
     }
     if(url.pathname==='/api/op'&&req.method==='POST'){
       const s=opAuth(req,url); if(!s) return json(res,403,{error:'auth'});
       let m; try{m=JSON.parse(await body(req))}catch(e){return json(res,400,{error:'json'})}
       if(!m||typeof m.type!=='string') return json(res,400,{error:'type'});
-      if(WOPS.has(m.type)&&!ALLOW_WRITE) return json(res,403,{error:'writes disabled (phase 1, read-only)'});
-      if(!OPS.has(m.type)&&!(ALLOW_WRITE&&WOPS.has(m.type))) return json(res,400,{error:'unknown op'});
+      if(WOPS.has(m.type)){
+        if(!ALLOW_WRITE) return json(res,403,{error:'writes disabled on this relay (ALLOW_WRITE off)'});
+        if(!s.armUntil||s.armUntil<Date.now()) return json(res,403,{error:'not armed: the phone owner must arm writes on the phone (10 min window)'});
+        if((s.writes||0)>=MAXW) return json(res,403,{error:'write limit reached for this session'});
+        const hx=String(m.hex||'').trim().toLowerCase();
+        if(!/^([0-9a-f]{2})( [0-9a-f]{2})*$/.test(hx)||hx.split(' ').length>MAXHEX) return json(res,400,{error:'hex must be 1-'+MAXHEX+' bytes like "aa 01"'});
+        if(typeof m.reason!=='string'||m.reason.trim().length<3) return json(res,400,{error:'reason required (shown to the phone owner)'});
+        m.hex=hx; m.reason=m.reason.slice(0,200); m.chr=String(m.chr||'').toLowerCase(); m.mode=m.mode==='wnr'?'wnr':'resp';
+        s.writes=(s.writes||0)+1;
+      }
+      if(!OPS.has(m.type)&&!WOPS.has(m.type)) return json(res,400,{error:'unknown op'});
       if(!s.phone) return json(res,409,{error:'phone not connected'});
       m.id=m.id||rnd(4); s.phone.send(JSON.stringify(m)); push(s,{k:'op',op:m});
       return json(res,200,{ok:true,id:m.id});
@@ -81,6 +91,7 @@ srv.on('upgrade',(req,sock,head)=>{
     if(s.phone){try{s.phone.close()}catch(e){}}
     s.phone=ws; push(s,{k:'gw',ev:'phone connected'});
     ws.on('message',d=>{let m;try{m=JSON.parse(d.toString())}catch(e){return}
+      if(m&&m.k==='arm'){s.armUntil=m.on?Date.now()+ARM_TTL:0;if(!m.on)s.armUntil=0;push(s,{k:'arm',on:!!m.on,until:s.armUntil,dev:String(m.dev||'').slice(0,16),t:Date.now()});return}
       if(!m||typeof m.k!=='string')return; delete m.n; delete m.at; push(s,m)});
     ws.on('close',()=>{if(s.phone===ws){s.phone=null;push(s,{k:'gw',ev:'phone disconnected'})}});
     ws.on('error',()=>{});
