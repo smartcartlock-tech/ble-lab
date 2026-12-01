@@ -17,6 +17,7 @@ button.g{background:#334155}button.r{background:#b91c1c}button:disabled{opacity:
 <button id="b1" onclick="startGw()">1. התחל שער</button>
 <div id="pair" style="display:none"><div class="note">קוד חיבור למפעיל (שלח לי):</div><div class="big" id="code"></div><div class="note" style="text-align:center">סשן: <span id="sid" dir="ltr"></span> · בתוקף שעתיים</div></div>
 <button id="b2" class="g" onclick="pick()" disabled>2. בחר בקר (FCS) והתחבר</button>
+<button id="bw" class="g" onclick="toggleArm()" disabled>כתיבה: כבויה (לחץ להפעלה ל-10 דק')</button>
 <button id="b3" class="r" onclick="stopGw()" disabled>עצור הכל</button>
 <div class="note" id="st">לא פעיל</div></div>
 <div class="card"><div class="note">לוג מקומי</div><div id="log"></div><button class="g" onclick="dl()">שמור לוג (JSON)</button></div>
@@ -37,13 +38,13 @@ function send(f){const s=JSON.stringify(f);if(ws&&ws.readyState===1){try{ws.send
 function openWs(){
   if(stopped||!sess)return;
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?sid='+sess.sid+'&key='+sess.key);
-  ws.onopen=()=>{backoff=500;say('שער מחובר למפעיל','ok');$('ban').style.display='block';while(queue.length&&ws.readyState===1)ws.send(queue.shift());send({k:'hello',t:Date.now(),ua:navigator.userAgent,secure:isSecureContext,bt:!!navigator.bluetooth,write:'disabled'})};
+  ws.onopen=()=>{backoff=500;say('שער מחובר למפעיל','ok');$('ban').style.display='block';while(queue.length&&ws.readyState===1)ws.send(queue.shift());send({k:'hello',t:Date.now(),ua:navigator.userAgent,secure:isSecureContext,bt:!!navigator.bluetooth,write:'guarded (arm on phone + confirm each)'})};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}op(m)};
   ws.onclose=()=>{$('ban').style.display='none';if(!stopped){say('השער התנתק, מנסה שוב…','warn');setTimeout(openWs,backoff);backoff=Math.min(backoff*2,8000)}};
 }
 async function startGw(){
   try{const r=await fetch('/api/session',{method:'POST'});sess=await r.json();if(!sess.sid)throw new Error(sess.error||'no session')}catch(e){say('לא הצלחתי להתחיל: '+errText(e),'bad');return}
-  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('b3').disabled=false;
+  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('bw').disabled=false;$('b3').disabled=false;
   try{wl=await navigator.wakeLock.request('screen')}catch(e){}
   openWs();
 }
@@ -53,7 +54,7 @@ async function pick(){
   try{
     dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'FCS'},{services:[0xfee7]}],optionalServices:SVC});
     L({k:'conn',ev:'chosen',name:dev.name||'',id:(dev.id||'').slice(0,8)});
-    dev.addEventListener('gattserverdisconnected',()=>{notif={};L({k:'conn',ev:'disconnected'});say('הבקר התנתק','warn')});
+    dev.addEventListener('gattserverdisconnected',()=>{notif={};if(armed)disarm('הבקר התנתק');L({k:'conn',ev:'disconnected'});say('הבקר התנתק','warn')});
     await connect();
   }catch(e){if(e&&e.name==='NotFoundError')say('לא נבחר התקן','warn');else{L({k:'err',msg:'pick: '+errText(e)});say('שגיאה: '+errText(e),'bad')}}
 }
@@ -88,8 +89,36 @@ async function op(m){
     else if(a==='unlisten'){const u=String(m.chr||'').toLowerCase();if(chars[u]&&notif[u]){await chars[u].stopNotifications();delete notif[u];L({k:'evt',ev:'notify off',chr:u})}L({k:'ack',id:m.id,op:a})}
     else if(a==='disconnect'){dev&&dev.gatt.connected&&dev.gatt.disconnect();L({k:'ack',id:m.id,op:a})}
     else if(a==='mark'){L({k:'mark',msg:String(m.note||'MARK').slice(0,200),src:'operator'});}
-    else L({k:'ack',id:m.id,op:a,refused:'writes and unknown ops are not allowed in phase 1'});
+    else if(a==='write')await doWrite(m);
+    else L({k:'ack',id:m.id,op:a,refused:'unknown op'});
   }catch(e){L({k:'err',id:m.id,msg:a+': '+errText(e)})}
 }
 function dl(){const b=new Blob([JSON.stringify(local)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='gateway-log-'+Date.now()+'.json';document.body.appendChild(a);a.click();a.remove()}
+
+let armed=false,armT=null;
+function toggleArm(){
+  if(!armed){ if(!dev||!dev.gatt.connected){say('התחבר לבקר קודם','warn');return}
+    if(!confirm('להפעיל כתיבה לבקר '+(dev.name||'')+' בלבד ל-10 דקות? כל כתיבה תדרוש אישור שלך.'))return;
+    armed=true;send({k:'arm',on:true,dev:(dev.id||'').slice(0,8),name:dev.name||''});$('bw').textContent='כתיבה: פעילה (לחץ לכיבוי)';$('bw').className='r';$('ban').textContent='שליטה מרחוק: כתיבה מופעלת, כל כתיבה דורשת אישור';
+    clearTimeout(armT);armT=setTimeout(()=>disarm('הזמן עבר'),10*60e3);
+  } else disarm('כובה ידנית')}
+function disarm(why){armed=false;clearTimeout(armT);send({k:'arm',on:false,why});$('bw').textContent='כתיבה: כבויה (לחץ להפעלה ל-10 דק\')';$('bw').className='g';$('ban').textContent='שליטה מרחוק פעילה (קריאה והאזנה בלבד, אין כתיבה)';L({k:'evt',ev:'writes disarmed: '+why})}
+async function doWrite(m){
+  const id=m.id;
+  if(!armed){L({k:'ack',id,op:'write',refused:'not armed on phone'});return}
+  if(!dev||!dev.gatt.connected){L({k:'ack',id,op:'write',refused:'not connected'});return}
+  const u=String(m.chr||'').toLowerCase(),c=chars[u];
+  if(!c||!(c.properties.write||c.properties.writeWithoutResponse)){L({k:'ack',id,op:'write',refused:'characteristic not writable or unknown'});return}
+  const bytes=(String(m.hex||'').trim().split(/\s+/)).map(x=>parseInt(x,16));
+  if(!bytes.length||bytes.length>20||bytes.some(x=>isNaN(x)||x<0||x>255)){L({k:'ack',id,op:'write',refused:'bad hex'});return}
+  const hx=hex(bytes);
+  const ok=confirm('לשלוח לבקר '+(dev.name||'')+'?\n\nמאפיין: '+u.slice(4,8)+'\nבייטים: '+hx+'\nסיבה: '+String(m.reason||'')+'\n\nזו כתיבה אמיתית לבקר.');
+  if(!ok){L({k:'tx',id,chr:u,hex:hx,len:bytes.length,result:'rejected by phone owner'});return}
+  try{
+    const arr=new Uint8Array(bytes);
+    if(m.mode==='wnr'&&c.properties.writeWithoutResponse&&c.writeValueWithoutResponse)await c.writeValueWithoutResponse(arr);
+    else if(c.writeValueWithResponse)await c.writeValueWithResponse(arr);else await c.writeValue(arr);
+    L({k:'tx',id,chr:u,hex:hx,len:bytes.length,mode:m.mode,result:'sent',reason:String(m.reason||'').slice(0,200)});
+  }catch(e){L({k:'tx',id,chr:u,hex:hx,len:bytes.length,result:'error: '+errText(e)})}
+}
 </script></body></html>
