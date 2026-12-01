@@ -19,6 +19,7 @@ button.g{background:#334155}button.r{background:#b91c1c}button:disabled{opacity:
 <button id="b2" class="g" onclick="pick()" disabled>2. בחר בקר (FCS) והתחבר</button>
 <button id="bw" class="g" onclick="toggleArm()" disabled>כתיבה: כבויה (לחץ להפעלה ל-10 דק')</button>
 <button id="b3" class="r" onclick="stopGw()" disabled>עצור הכל</button>
+<details class="note"><summary>גישת סוכן חיצוני (API)</summary><div>הסוכן יכול לבקש סריקה, חיבור וקריאה. כתיבה: רק בקשה, והיא מתבצעת רק אחרי שהפעלת כתיבה ואישרת כל כתיבה בטלפון. כבוי כברירת מחדל.</div><button id="bag" class="g" onclick="toggleAgent()" disabled>גישת סוכן: כבויה (לחץ להפעלה)</button><div class="mono" dir="ltr" style="word-break:break-all">token: <span id="atok"></span></div><div>סוד. הדבק אותו רק בסוכן שלך. הוא בתוקף עד סוף הסשן ונסגר כשהטלפון מתנתק.</div></details>
 <details class="note"><summary>חיבור צומת ESP32 (אופציונלי)</summary><div class="mono" dir="ltr" style="word-break:break-all">session: <span id="nsid"></span><br>key: <span id="nkey"></span></div><div>סוד. מיועד לצומת ESP32 שלך בלבד.</div></details>
 <div class="note" id="st">לא פעיל</div></div>
 <div class="card"><div class="note">לוג מקומי</div><div id="log"></div><button class="g" onclick="dl()">שמור לוג (JSON)</button></div>
@@ -30,6 +31,7 @@ const SVC=[0x1800,0x1801,0x180a,0x180f,0xfee7,0xfcf1,0xfec7,0xfec8,0xfec9,0xfe59
 let sess=null,ws=null,dev=null,srv=null,chars={},notif={},queue=[],local=[],stopped=false,backoff=500,wl=null;
 const hex=u=>Array.from(u,b=>b.toString(16).padStart(2,'0')).join(' ');
 const asc=u=>Array.from(u,b=>b>=32&&b<127?String.fromCharCode(b):'.').join('');
+var agentOn=false;function toggleAgent(){agentOn=!agentOn;send({k:'agent',on:agentOn});$('bag').textContent=agentOn?'גישת סוכן: פעילה (לחץ לכיבוי)':'גישת סוכן: כבויה (לחץ להפעלה)';$('bag').className=agentOn?'r':'g'}
 function errText(e){if(e==null)return'unknown error (null)';if(typeof e==='string')return e;const n=e.name||(e.constructor&&e.constructor.name)||'',m=e.message||e.reason||'';let x=((n&&n!=='Object'?n:'')+' '+m).trim();if(!x){try{x='raw: '+JSON.stringify(e,Object.getOwnPropertyNames(e))}catch(_){x='raw: '+String(e)}}if(e.code!=null)x+=' (code '+e.code+')';return x}
 function say(t,c){const s=$('st');s.textContent=t;s.className='note '+(c||'')}
 function L(f){f.t=Date.now();f.p=Math.round(performance.now());local.push(f);if(local.length>5000)local.shift();
@@ -39,13 +41,13 @@ function send(f){const s=JSON.stringify(f);if(ws&&ws.readyState===1){try{ws.send
 function openWs(){
   if(stopped||!sess)return;
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?sid='+sess.sid+'&key='+sess.key);
-  ws.onopen=()=>{backoff=500;say('שער מחובר למפעיל','ok');$('ban').style.display='block';while(queue.length&&ws.readyState===1)ws.send(queue.shift());send({k:'hello',t:Date.now(),ua:navigator.userAgent,secure:isSecureContext,bt:!!navigator.bluetooth,write:'guarded (arm on phone + confirm each)'})};
+  ws.onopen=()=>{backoff=500;agentOn=false;$('bag').textContent='גישת סוכן: כבויה (לחץ להפעלה)';$('bag').className='g';say('שער מחובר למפעיל','ok');$('ban').style.display='block';while(queue.length&&ws.readyState===1)ws.send(queue.shift());send({k:'hello',t:Date.now(),ua:navigator.userAgent,secure:isSecureContext,bt:!!navigator.bluetooth,write:'guarded (arm on phone + confirm each)'})};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}op(m)};
   ws.onclose=()=>{$('ban').style.display='none';if(!stopped){say('השער התנתק, מנסה שוב…','warn');setTimeout(openWs,backoff);backoff=Math.min(backoff*2,8000)}};
 }
 async function startGw(){
   try{const r=await fetch('/api/session',{method:'POST'});sess=await r.json();if(!sess.sid)throw new Error(sess.error||'no session')}catch(e){say('לא הצלחתי להתחיל: '+errText(e),'bad');return}
-  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('nsid').textContent=sess.sid;$('nkey').textContent=sess.key;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('bw').disabled=false;$('b3').disabled=false;
+  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('nsid').textContent=sess.sid;$('nkey').textContent=sess.key;$('atok').textContent=sess.sid+'.'+sess.atok;$('bag').disabled=false;agentOn=false;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('bw').disabled=false;$('b3').disabled=false;
   try{wl=await navigator.wakeLock.request('screen')}catch(e){}
   openWs();
 }
