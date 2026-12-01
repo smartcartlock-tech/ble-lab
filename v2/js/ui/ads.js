@@ -4,7 +4,8 @@
 const ADUI = { win:60000, diffText:'', diffRows:null, diffMark:null, timer:null };
 function vAds(){
   const c=caps();
-  return `<div class="card"><h2>לוגר פרסומים רציף</h2>
+  const noAd=Object.values(AD.G).reduce((a,g)=>a+(g.recv||0),0)===0;
+  return `<div class="card"><h2>לוגר פרסומים רציף</h2>${noAd?'<div class="note" style="border:1px solid #c90;padding:6px;border-radius:6px">⚠ לא התקבלו פרסומים (Bluefy לא מספק אותם). אפסים כאן אינם תוצאה. מקור הנתונים הזמין: חיבור + האזנה ל-notify, במסך "האזנה".<br><button class="b" onclick="go(\'listen\');connectAndListen()">⚡ בחר, התחבר והאזן</button></div>':''}
    <p class="note">שומר אוטומטית ל-IndexedDB (שורד רענון). שומר שורה כשהמטען משתנה, או לכל היותר פעם בשנייה לכל התקן. <b>המסך חייב להישאר דולק ו-Bluefy בחזית.</b> כשהדף ברקע iOS עוצר את הלכידה, ואנחנו רושמים GAP.</p>
    <div class="row"><button class="b ${AD.on?'':'g'}" onclick="adToggle()">${AD.on?'● מקליט':'○ מושהה'} (לחץ להחלפה)</button>
    <button class="b g" onclick="adPick('fcs')">+ הוסף בקר (FCS)</button><button class="b g s" onclick="adPick('all')">+ כל התקן</button>${c.lescan?'<button class="b g s" onclick="adLEScan()">סריקה רציפה</button>':''}</div>
