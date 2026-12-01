@@ -24,7 +24,10 @@ canvas{width:100%;height:220px;background:#0b1220;border-radius:6px}pre{white-sp
 <main>
 <div class="warn">Read-only phase. The relay and the phone page both refuse writes. Replay below only re-displays recorded frames; it never sends anything to a lock.</div>
 <section id="t-live" class="tab a">
- <div class="card"><h2>Commands (read-only)</h2>
+ <div class="card"><h2>Target node</h2><select id="node" onchange="draw()"><option value="">phone (BLE gateway)</option></select> <span class="dim" id="nodes"></span>
+ <div class="dim">Pick a connected ESP32 node to send commands to it. Node-only commands: scan (BLE adverts with MAC, RSSI, manufacturer data), advwatch, connect.</div>
+ <button onclick="op({type:'scan',secs:5})">scan (node)</button><button class="g" onclick="op({type:'advwatch',on:true})">advwatch on</button><button class="g" onclick="op({type:'advwatch',on:false})">off</button><button class="g" onclick="op({type:'connect'})">connect to allow-listed target</button></div>
+<div class="card"><h2>Commands (read-only)</h2>
  <button onclick="op({type:'list'})">list</button><button onclick="op({type:'readall'})">read all</button><button onclick="op({type:'listenall'})">listen all</button><button class="g" onclick="op({type:'ping'})">ping phone</button>
  <br><input id="chr" placeholder="char uuid or 4-hex (36f6)" size="30"><button class="g" onclick="op({type:'read',chr:full()})">read</button><button class="g" onclick="op({type:'listen',chr:full()})">listen</button><button class="g" onclick="op({type:'unlisten',chr:full()})">unlisten</button>
  <br><input id="note" placeholder="mark note" size="30"><button class="y" onclick="op({type:'mark',note:$('note').value||'MARK'})">MARK</button>
@@ -64,11 +67,13 @@ async function join(){offline=false;S.sid=$('sid').value.trim();S.code=$('code')
 async function poll(){
   try{const r=await fetch('/api/frames?sid='+encodeURIComponent(S.sid)+'&since='+last,{headers:H()});
     if(r.status===403){$('stat').textContent='auth failed or locked a few minutes';return}
-    const j=await r.json();$('dot').className='dot'+(j.phone?' on':'');if($('wst'))$('wst').textContent=j.allow_write?(j.armed?'ARMED · writes '+j.writes:'relay allows, phone not armed'):'relay: writes OFF';$('stat').textContent=(j.phone?'phone online':'phone offline')+' · until '+new Date(j.expires).toLocaleTimeString();
+    const j=await r.json();$('dot').className='dot'+(j.phone?' on':'');if(j.nodes){const sel=$('node'),cur=sel.value;sel.innerHTML='<option value="">phone (BLE gateway)</option>'+j.nodes.map(n=>`<option ${n===cur?'selected':''}>${n}</option>`).join('');$('nodes').textContent=j.nodes.length?('nodes online: '+j.nodes.join(', ')):'no nodes online'}
+    if($('wst'))$('wst').textContent=j.allow_write?(j.armed?'ARMED · writes '+j.writes:'relay allows, phone not armed'):'relay: writes OFF';$('stat').textContent=(j.phone?'phone online':'phone offline')+' · until '+new Date(j.expires).toLocaleTimeString();
     if(j.frames.length){frames.push(...j.frames);last=j.frames[j.frames.length-1].n;draw();if($('t-time').classList.contains('a'))drawTl()}}catch(e){$('stat').textContent='poll error '+e.message}
 }
-async function op(m){if(offline)return alert('offline replay mode');const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
+async function op(m){const nd=$('node').value;if(nd)m.node=nd;if(offline)return alert('offline replay mode');const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
 const isData=x=>x.k==='rx'||x.k==='read';
+const srcTag=x=>x.src&&x.src!=='phone'?'<span class="dim">['+esc(x.src)+']</span> ':'';
 function draw(){
   const f=$('flt').value.toLowerCase(),ho=$('hideop').checked,or=$('onlyrx').checked;
   const sel=frames.filter(x=>!(ho&&x.k==='op')&&(!or||isData(x))&&(!f||JSON.stringify(x).toLowerCase().includes(f)));
@@ -79,8 +84,9 @@ function draw(){
     const t=new Date(x.t||x.at).toISOString().slice(11,23),c=x.k==='tx'?'mark':isData(x)?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
     let body;
     if(x.hex!=null){const cur=A.bytes(x.hex),pv=prev[x.chr]?A.bytes(prev[x.chr]):[];body=cur.map((v,i)=>{const h=v.toString(16).padStart(2,'0');return pv.length&&pv[i]!==v?'<span class="ch">'+h+'</span>':h}).join(' ')+'  <span class="dim">"'+esc(x.asc||'')+'"</span>';prev[x.chr]=x.hex}
+    else if(x.k==='adv')body=esc(x.mac)+' '+esc(x.name||'')+' rssi '+x.rssi+' mfg '+esc(x.mfg||'')+' svc '+esc(JSON.stringify(x.svc||{}));
     else body=esc(x.k==='gatt'?JSON.stringify(x.map):x.k==='op'?JSON.stringify(x.op):(x.ev||x.msg||JSON.stringify(x)));
-    return '<div class="row"><span class="dim">'+t+'</span> <b class="'+c+'">'+x.k+'</b> '+(x.chr?'<span class="dim">'+x.chr.slice(4,8)+'</span> ':'')+body+'</div>'});
+    return '<div class="row"><span class="dim">'+t+'</span> <b class="'+c+'">'+x.k+'</b> '+srcTag(x)+(x.chr?'<span class="dim">'+x.chr.slice(4,8)+'</span> ':'')+body+'</div>'});
   $('live').innerHTML=rows.reverse().join('')||'<span class="dim">nothing yet</span>';
   const chs=[...new Set(frames.filter(isData).map(x=>x.chr))];const keep=$('pchr').value;
   $('pchr').innerHTML='<option value="">all chars</option>'+chs.map(c=>`<option value="${c}" ${c===keep?'selected':''}>${c.slice(4,8)}</option>`).join('');
