@@ -11,9 +11,16 @@ i18nAdd({
 });
 navLabel('listen','nav_listen');
 const LV = { kinds:{RX:1,TX:1,READ:1,EVT:1,ERR:1} };
+function advMissingNote(){
+  const none=!Object.values(S.seen).some(r=>r.n>0);
+  return none?'<div class="note" style="border:1px solid #c90;padding:6px;border-radius:6px">⚠ אין נתוני פרסום (advertisement) ב-Bluefy: שם היצרן, FCF1 ו-RSSI לא זמינים. הזיהוי נעשה לפי חיבור + מפת GATT + תוכן ה-notify. ללא נתוני פרסום לא ניתן לזהות בקר לפני חיבור.</div>':'';
+}
 function vListen(){
   const kb=Object.keys(LV.kinds).map(k=>`<button class="chip ${LV.kinds[k]?'on':''} ${k}" onclick="LV.kinds['${k}']=LV.kinds['${k}']?0:1;render()">${k}</button>`).join('');
-  return `<div class="card"><h2>${T('lTitle')}</h2><div class="row"><button class="b" onclick="listenAll()">${T('lAll')}</button><button class="b g" onclick="readAll()">${T('lRead')}</button><button class="b s" onclick="copyLog()">${T('lCopy')}</button><button class="b g s" onclick="S.listenOn=!S.listenOn;render()">${S.listenOn?T('lPause'):T('lResume')}</button></div>
+  return `<div class="card"><h2>${T('lTitle')}</h2>
+   <div class="row"><button class="b" style="font-size:1.1em;padding:14px" onclick="connectAndListen()">⚡ בחר, התחבר והאזן (36F6 / notify)</button></div>
+   ${advMissingNote()}
+   <div class="row" style="margin-top:6px"><button class="b" onclick="listenAll()">${T('lAll')}</button><button class="b g" onclick="readAll()">${T('lRead')}</button><button class="b s" onclick="copyLog()">${T('lCopy')}</button><button class="b g s" onclick="S.listenOn=!S.listenOn;render()">${S.listenOn?T('lPause'):T('lResume')}</button></div>
    <div class="row" style="margin-top:6px">${kb}</div>
    <input id="flt" placeholder="${T('lFilter')}" class="mono" value="${esc(S.filterText)}" oninput="S.filterText=this.value;renderLiveLog()">
    <div class="note" id="lstat"></div></div>
