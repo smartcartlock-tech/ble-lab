@@ -19,6 +19,7 @@ button.g{background:#334155}button.r{background:#b91c1c}button:disabled{opacity:
 <button id="b2" class="g" onclick="pick()" disabled>2. בחר בקר (FCS) והתחבר</button>
 <button id="bw" class="g" onclick="toggleArm()" disabled>כתיבה: כבויה (לחץ להפעלה ל-10 דק')</button>
 <button id="b3" class="r" onclick="stopGw()" disabled>עצור הכל</button>
+<details class="note"><summary>חיבור צומת ESP32 (אופציונלי)</summary><div class="mono" dir="ltr" style="word-break:break-all">session: <span id="nsid"></span><br>key: <span id="nkey"></span></div><div>סוד. מיועד לצומת ESP32 שלך בלבד.</div></details>
 <div class="note" id="st">לא פעיל</div></div>
 <div class="card"><div class="note">לוג מקומי</div><div id="log"></div><button class="g" onclick="dl()">שמור לוג (JSON)</button></div>
 <script>
@@ -44,7 +45,7 @@ function openWs(){
 }
 async function startGw(){
   try{const r=await fetch('/api/session',{method:'POST'});sess=await r.json();if(!sess.sid)throw new Error(sess.error||'no session')}catch(e){say('לא הצלחתי להתחיל: '+errText(e),'bad');return}
-  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('bw').disabled=false;$('b3').disabled=false;
+  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('nsid').textContent=sess.sid;$('nkey').textContent=sess.key;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('bw').disabled=false;$('b3').disabled=false;
   try{wl=await navigator.wakeLock.request('screen')}catch(e){}
   openWs();
 }
