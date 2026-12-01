@@ -107,7 +107,7 @@ async function adLEScan(){
 }
 /* ----- marks, toggle, gaps ----- */
 function adMark(label){
-  const row={t:Date.now(),kind:'MARK',dev:'',name:'',note:label||'RELEASE'}; adPut(row); addLog('EVT','',null,'MARK '+row.note);
+  const row={t:Date.now(),kind:'MARK',dev:'',name:'',note:label||'RELEASE'}; adPut(row); if(typeof markEvent==='function') markEvent(row.note); else addLog('EVT','',null,'MARK: '+row.note);
   try{ navigator.vibrate&&navigator.vibrate(60); }catch(e){}
   toast('סומן: '+row.note+' · '+ts(row.t),'ok');
 }
