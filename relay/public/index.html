@@ -1,66 +1,125 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BLE Console (phase 1, read-only)</title>
+<title>BLE Console · phase 1 read-only</title>
 <style>
-body{margin:0;background:#070b12;color:#e6edf6;font:14px system-ui,sans-serif;padding:10px}
-h2{font-size:15px;margin:0 0 6px}.card{background:#101826;border:1px solid #1d2a3f;border-radius:10px;padding:10px;margin:8px 0}
-input,select{background:#0b1220;color:#e6edf6;border:1px solid #28364d;border-radius:6px;padding:6px;margin:2px}
-button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px 10px;margin:2px;cursor:pointer}button.g{background:#334155}button.r{background:#b91c1c}
-.mono{font:12px ui-monospace,monospace}.rx{color:#4ade80}.err{color:#f87171}.mark{color:#fbbf24;font-weight:700}.dim{color:#8aa0bd}
-#tbl{max-height:46vh;overflow:auto}.row{white-space:pre-wrap;word-break:break-all;border-bottom:1px solid #16213300}
-.const{color:#64748b}.counter{color:#38bdf8}.enum{color:#fbbf24}.varying{color:#f472b6}
-pre{white-space:pre-wrap;margin:4px 0}
+:root{--bg:#070b12;--c:#101826;--b:#1d2a3f;--t:#e6edf6;--d:#8aa0bd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:14px system-ui,sans-serif}
+header{position:sticky;top:0;background:#0a1120;border-bottom:1px solid var(--b);padding:8px 10px;z-index:5;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:#64748b;display:inline-block}.on{background:#22c55e}
+main{padding:8px}.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:10px;margin:8px 0}
+h2{font-size:14px;margin:0 0 6px}input,select{background:#0b1220;color:var(--t);border:1px solid #28364d;border-radius:6px;padding:6px;margin:2px;max-width:100%}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px 10px;margin:2px;cursor:pointer}button.g{background:#334155}button.r{background:#b91c1c}button.y{background:#a16207}
+nav{display:flex;gap:4px;overflow:auto;padding:6px 8px;background:#0a1120}nav button{background:#1e293b;white-space:nowrap}nav button.a{background:#2563eb}
+.mono{font:12px ui-monospace,monospace}.dim{color:var(--d)}.rx{color:#4ade80}.err{color:#f87171}.mark{color:#fbbf24;font-weight:700}.ch{background:#7c2d12;color:#fff;border-radius:2px}
+.const{background:#1e293b}.counter{background:#075985}.enum{background:#854d0e}.varying{background:#9d174d}
+.cell{display:inline-block;min-width:34px;text-align:center;margin:1px;padding:3px 2px;border-radius:4px;font:12px ui-monospace,monospace}
+#live{max-height:55vh;overflow:auto}.row{white-space:pre-wrap;word-break:break-all;border-bottom:1px solid #16213a;padding:1px 0}
+canvas{width:100%;height:220px;background:#0b1220;border-radius:6px}pre{white-space:pre-wrap;margin:4px 0}
+.tab{display:none}.tab.a{display:block}.warn{background:#7f1d1d;padding:6px;border-radius:6px}
 </style></head><body>
-<div class="card"><h2>Session</h2>
-<input id="sid" placeholder="session id" size="10"><input id="code" placeholder="code (6 digits)" size="10"><button onclick="join()">Join</button>
-<span id="stat" class="dim">not joined</span> <button class="g" onclick="exportLog()">Export JSONL</button> <button class="r" onclick="endSess()">End session</button>
-<div class="dim">Read-only phase: writes are refused by the relay and by the phone page.</div></div>
-<div class="card"><h2>Commands (read-only)</h2>
-<button onclick="op({type:'list'})">list</button><button onclick="op({type:'readall'})">read all</button><button onclick="op({type:'listenall'})">listen all</button>
-<input id="chr" placeholder="char uuid (e.g. 000036f6-0000-1000-8000-00805f9b34fb)" size="44"><button class="g" onclick="op({type:'read',chr:$('chr').value})">read</button><button class="g" onclick="op({type:'listen',chr:$('chr').value})">listen</button><button class="g" onclick="op({type:'unlisten',chr:$('chr').value})">unlisten</button>
-<br><input id="note" placeholder="mark note (e.g. RELEASE pressed on tablet)" size="40"><button onclick="op({type:'mark',note:$('note').value||'MARK'})">MARK</button>
-</div>
-<div class="card"><h2>Frames <span class="dim" id="cnt"></span></h2>
-<input id="flt" placeholder="filter (hex / char / text)" oninput="draw()"> <label><input type="checkbox" id="hideop" checked onchange="draw()">hide op echoes</label>
-<div id="tbl" class="mono"></div></div>
-<div class="card"><h2>Decode</h2><button onclick="analyze()">analyze rx frames</button> <select id="achr" onchange="analyze()"></select>
-<pre id="an" class="mono dim">Variability map, timing, checksum guess, diff of last two frames. Needs captured rx/read frames.</pre></div>
+<header><span class="dot" id="dot"></span><b>BLE Console</b><span class="dim" id="stat">not joined</span>
+<input id="sid" placeholder="session" size="9"><input id="code" placeholder="code" size="7"><button onclick="join()">Join</button>
+<button class="g" onclick="exportLog()">Export JSONL</button><button class="r" onclick="endSess()">End</button></header>
+<nav id="nav"></nav>
+<main>
+<div class="warn">Read-only phase. The relay and the phone page both refuse writes. Replay below only re-displays recorded frames; it never sends anything to a lock.</div>
+<section id="t-live" class="tab a">
+ <div class="card"><h2>Commands (read-only)</h2>
+ <button onclick="op({type:'list'})">list</button><button onclick="op({type:'readall'})">read all</button><button onclick="op({type:'listenall'})">listen all</button><button class="g" onclick="op({type:'ping'})">ping phone</button>
+ <br><input id="chr" placeholder="char uuid or 4-hex (36f6)" size="30"><button class="g" onclick="op({type:'read',chr:full()})">read</button><button class="g" onclick="op({type:'listen',chr:full()})">listen</button><button class="g" onclick="op({type:'unlisten',chr:full()})">unlisten</button>
+ <br><input id="note" placeholder="mark note" size="30"><button class="y" onclick="op({type:'mark',note:$('note').value||'MARK'})">MARK</button>
+ <button class="y" onclick="op({type:'mark',note:'RELEASE pressed on tablet'})">MARK: release pressed</button><button class="y" onclick="op({type:'mark',note:'LOCK opened'})">MARK: lock opened</button></div>
+ <div class="card"><h2>Live stream <span class="dim" id="cnt"></span> <span id="nrx" class="dim"></span></h2>
+ <input id="flt" placeholder="filter: hex / char / text" oninput="draw()"> <label><input type="checkbox" id="hideop" checked onchange="draw()">hide op echoes</label> <label><input type="checkbox" id="onlyrx" onchange="draw()">only rx/read</label>
+ <div id="live" class="mono"></div></div>
+</section>
+<section id="t-time" class="tab"><div class="card"><h2>Timeline</h2><div class="dim">One lane per characteristic. Ticks are frames, yellow lines are MARKs, blue lines are operator commands. Tap to zoom out/in.</div>
+ <label>window <select id="win" onchange="drawTl()"><option value="30000">30 s</option><option value="120000" selected>2 min</option><option value="600000">10 min</option><option value="0">all</option></select></label><canvas id="cv" width="1000" height="260"></canvas><pre id="tlinfo" class="mono dim"></pre></div></section>
+<section id="t-pat" class="tab"><div class="card"><h2>Patterns</h2><select id="pchr" onchange="pat()"></select> <button onclick="pat()">refresh</button>
+ <div class="dim">Byte classes: <span class="cell const">const</span><span class="cell counter">counter</span><span class="cell enum">enum</span><span class="cell varying">varying</span></div><div id="pat"></div></div>
+ <div class="card"><h2>Diff two frames</h2><select id="da"></select> vs <select id="db"></select> <button onclick="dif()">diff</button><div id="dif" class="mono"></div></div></section>
+<section id="t-dec" class="tab"><div class="card"><h2>Decode</h2><button onclick="decode()">run analysis</button> <button class="g" onclick="copyRep()">copy markdown report</button><pre id="dec" class="mono">Timing, opcode frequency, length field, checksum candidates (sum/xor/CRC8/CRC16), byte variability. Needs captured frames.</pre></div>
+ <div class="card"><h2>Frame inspector</h2><select id="ins" onchange="inspect()"></select><div id="insb" class="mono"></div></div></section>
+<section id="t-rec" class="tab"><div class="card"><h2>Recording and replay</h2>
+ <div class="dim">The relay keeps the session log (up to 20000 frames, 2 h). Export JSONL any time. Load a JSONL file below to review it later on the same screens (offline replay).</div>
+ <button onclick="exportLog()">Export session JSONL</button> <input type="file" id="file" accept=".jsonl,.json,.txt" onchange="loadFile(this.files[0])">
+ <br>replay speed <select id="spd"><option>1</option><option>4</option><option selected>10</option><option>50</option></select>x <button onclick="replay()">▶ replay loaded file into the screens</button> <button class="g" onclick="stopReplay()">■ stop</button> <span id="rinfo" class="dim"></span></div></section>
+</main>
 <script src="/analysis.js"></script>
 <script>
 "use strict";
-const $=id=>document.getElementById(id);let S={sid:'',code:''},frames=[],last=0,timer=null;
-function H(){return {'x-code':S.code}}
-async function join(){S.sid=$('sid').value.trim();S.code=$('code').value.trim();sessionStorage.setItem('s',JSON.stringify(S));frames=[];last=0;clearInterval(timer);timer=setInterval(poll,700);poll()}
+const $=id=>document.getElementById(id);let S={sid:'',code:''},frames=[],last=0,timer=null,loaded=[],rp=null,offline=false;
+const TABS=[['live','Live'],['time','Timeline'],['pat','Patterns'],['dec','Decode'],['rec','Record / Replay']];
+$('nav').innerHTML=TABS.map(t=>`<button id="nb-${t[0]}" onclick="tab('${t[0]}')">${t[1]}</button>`).join('');
+function tab(k){TABS.forEach(t=>{$('t-'+t[0]).classList.toggle('a',t[0]===k);$('nb-'+t[0]).classList.toggle('a',t[0]===k)});({time:drawTl,pat:pat,dec:()=>{},rec:()=>{}}[k]||(()=>{}))();if(k==='dec')fillIns()}
+tab('live');
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const H=()=>({'x-code':S.code});
+function full(){const v=$('chr').value.trim().toLowerCase();return /^[0-9a-f]{4}$/.test(v)?'0000'+v+'-0000-1000-8000-00805f9b34fb':v}
+async function join(){offline=false;S.sid=$('sid').value.trim();S.code=$('code').value.trim();sessionStorage.setItem('s',JSON.stringify(S));frames=[];last=0;clearInterval(timer);timer=setInterval(poll,700);poll()}
 async function poll(){
   try{const r=await fetch('/api/frames?sid='+encodeURIComponent(S.sid)+'&since='+last,{headers:H()});
-    if(r.status===403){$('stat').textContent='auth failed (or locked for a few minutes)';return}
-    const j=await r.json();$('stat').textContent=(j.phone?'phone ONLINE':'phone offline')+' · expires '+new Date(j.expires).toLocaleTimeString();
-    if(j.frames.length){frames.push(...j.frames);last=j.frames[j.frames.length-1].n;draw()}}catch(e){$('stat').textContent='poll error '+e.message}
+    if(r.status===403){$('stat').textContent='auth failed or locked a few minutes';return}
+    const j=await r.json();$('dot').className='dot'+(j.phone?' on':'');$('stat').textContent=(j.phone?'phone online':'phone offline')+' · until '+new Date(j.expires).toLocaleTimeString();
+    if(j.frames.length){frames.push(...j.frames);last=j.frames[j.frames.length-1].n;draw();if($('t-time').classList.contains('a'))drawTl()}}catch(e){$('stat').textContent='poll error '+e.message}
 }
-async function op(m){const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
+async function op(m){if(offline)return alert('offline replay mode');const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
+const isData=x=>x.k==='rx'||x.k==='read';
 function draw(){
-  const f=$('flt').value.toLowerCase(),ho=$('hideop').checked;
-  const sel=frames.filter(x=>!(ho&&x.k==='op')&&(!f||JSON.stringify(x).toLowerCase().includes(f)));
-  $('cnt').textContent='('+sel.length+'/'+frames.length+')';
-  $('tbl').innerHTML=sel.slice(-300).reverse().map(x=>{
-    const t=new Date(x.t||x.at).toISOString().slice(11,23);
-    const c=x.k==='rx'||x.k==='read'?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
-    const body=x.hex!=null?x.hex+'  "'+(x.asc||'')+'"':x.k==='gatt'?JSON.stringify(x.map):x.k==='op'?JSON.stringify(x.op):(x.ev||x.msg||JSON.stringify(x));
-    return '<div class="row"><span class="dim">'+t+'</span> <b class="'+c+'">'+x.k+'</b> '+(x.chr?'<span class="dim">'+x.chr.slice(4,8)+'</span> ':'')+esc(body)+'</div>'}).join('');
-  const chs=[...new Set(frames.filter(x=>x.k==='rx'||x.k==='read').map(x=>x.chr))];const cur=$('achr').value;
-  $('achr').innerHTML='<option value="">all chars</option>'+chs.map(c=>'<option '+(c===cur?'selected':'')+' value="'+c+'">'+c.slice(4,8)+'</option>').join('');
+  const f=$('flt').value.toLowerCase(),ho=$('hideop').checked,or=$('onlyrx').checked;
+  const sel=frames.filter(x=>!(ho&&x.k==='op')&&(!or||isData(x))&&(!f||JSON.stringify(x).toLowerCase().includes(f)));
+  const rxN=frames.filter(x=>x.k==='rx').length;$('cnt').textContent='('+sel.length+'/'+frames.length+')';
+  $('nrx').textContent=rxN?('rx frames: '+rxN):'no rx frames yet (controller silent, or not subscribed)';
+  const prev={};
+  const rows=sel.slice(-400).map(x=>{
+    const t=new Date(x.t||x.at).toISOString().slice(11,23),c=isData(x)?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
+    let body;
+    if(x.hex!=null){const cur=A.bytes(x.hex),pv=prev[x.chr]?A.bytes(prev[x.chr]):[];body=cur.map((v,i)=>{const h=v.toString(16).padStart(2,'0');return pv.length&&pv[i]!==v?'<span class="ch">'+h+'</span>':h}).join(' ')+'  <span class="dim">"'+esc(x.asc||'')+'"</span>';prev[x.chr]=x.hex}
+    else body=esc(x.k==='gatt'?JSON.stringify(x.map):x.k==='op'?JSON.stringify(x.op):(x.ev||x.msg||JSON.stringify(x)));
+    return '<div class="row"><span class="dim">'+t+'</span> <b class="'+c+'">'+x.k+'</b> '+(x.chr?'<span class="dim">'+x.chr.slice(4,8)+'</span> ':'')+body+'</div>'});
+  $('live').innerHTML=rows.reverse().join('')||'<span class="dim">nothing yet</span>';
+  const chs=[...new Set(frames.filter(isData).map(x=>x.chr))];const keep=$('pchr').value;
+  $('pchr').innerHTML='<option value="">all chars</option>'+chs.map(c=>`<option value="${c}" ${c===keep?'selected':''}>${c.slice(4,8)}</option>`).join('');
 }
-function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
-function analyze(){
-  const c=$('achr').value;const fr=frames.filter(x=>(x.k==='rx'||x.k==='read')&&(!c||x.chr===c));
-  if(!fr.length){$('an').textContent='no rx/read frames yet';return}
-  let out='frames: '+fr.length+'\n\nTIMING '+JSON.stringify(A.timing(fr.filter(x=>x.k==='rx')))+'\n\nVARIABILITY (per length)\n';
-  A.varmap(fr).forEach(v=>{out+='len '+v.len+' ('+v.frames+' frames): '+v.bytes.map(b=>b.pos+':'+b.cls).join(' ')+'\n'});
-  out+='\nCHECKSUM CANDIDATES '+JSON.stringify(A.checksum(fr))+'\n';
-  if(fr.length>1){const a=fr[fr.length-2],b=fr[fr.length-1];out+='\nDIFF last two: '+JSON.stringify(A.diff(a.hex,b.hex))+'\n'}
-  $('an').textContent=out;
+function dataFrames(){const c=$('pchr').value;return frames.filter(x=>isData(x)&&(!c||x.chr===c))}
+function pat(){
+  const fr=dataFrames(),el=$('pat');if(!fr.length){el.innerHTML='<span class="dim">no rx/read frames yet</span>';return}
+  const vm=A.varmap(fr);let h='<div class="dim">frames '+fr.length+'</div>';
+  vm.forEach(v=>{h+='<div class="mono" style="margin:6px 0">len '+v.len+' · '+v.frames+' frames<br>'+v.bytes.map(b=>`<span class="cell ${b.cls}" title="${b.distinct} distinct: ${b.values.join(' ')}">${b.pos}<br>${b.cls[0]}${b.distinct}</span>`).join('')+'</div>'});
+  const q=A.freq(fr);h+='<div class="mono dim">opcode candidates (first byte): '+q.first_byte.map(x=>x.join('×')).join(', ')+'</div><div class="mono dim">most frequent frames: '+q.frames.slice(0,6).map(x=>x[0]+' ×'+x[1]).join(' | ')+'</div>';
+  el.innerHTML=h;
+  const o=fr.slice(-100).map((x,i)=>`<option value="${x.n}">#${x.n} ${new Date(x.t).toISOString().slice(14,23)} ${x.hex.slice(0,24)}</option>`).join('');$('da').innerHTML=o;$('db').innerHTML=o;$('db').selectedIndex=Math.max(0,fr.slice(-100).length-1);
 }
-async function exportLog(){const r=await fetch('/api/export?sid='+encodeURIComponent(S.sid),{headers:H()});const b=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='ble-session-'+S.sid+'.jsonl';a.click()}
+function byN(n){return frames.find(x=>x.n==n)}
+function dif(){const a=byN($('da').value),b=byN($('db').value);if(!a||!b)return;const x=A.bytes(a.hex),y=A.bytes(b.hex),n=Math.max(x.length,y.length);let h='',m='';
+  for(let i=0;i<n;i++){const p=x[i]!==undefined?x[i].toString(16).padStart(2,'0'):'--',q=y[i]!==undefined?y[i].toString(16).padStart(2,'0'):'--';h+='<span class="cell '+(p===q?'const':'varying')+'">'+p+'</span>';m+='<span class="cell '+(p===q?'const':'varying')+'">'+q+'</span>'}
+  $('dif').innerHTML='A '+h+'<br>B '+m+'<div class="dim">changed bytes: '+JSON.stringify(A.diff(a.hex,b.hex).map(d=>d.pos))+' · Δt '+(b.t-a.t)+' ms</div>'}
+function decode(){const fr=dataFrames();if(!fr.length){$('dec').textContent='no rx/read frames yet';return}$('dec').textContent=A.report(frames)}
+function copyRep(){navigator.clipboard.writeText(A.report(frames)).then(()=>alert('copied'))}
+function fillIns(){const fr=frames.filter(isData).slice(-150);$('ins').innerHTML=fr.map(x=>`<option value="${x.n}">#${x.n} ${x.chr.slice(4,8)} ${x.hex.slice(0,30)}</option>`).join('');inspect()}
+function inspect(){const x=byN($('ins').value);if(!x){$('insb').textContent='';return}
+  $('insb').innerHTML='<table class="mono"><tr><th>pos</th><th>u8</th><th>bits</th><th>u16le</th><th>u16be</th><th>u32le</th></tr>'+A.interp(x.hex).map(r=>`<tr><td>${r.pos}</td><td>${r.u8}</td><td>${r.bin}</td><td>${r.u16le??''}</td><td>${r.u16be??''}</td><td>${r.u32le??''}</td></tr>`).join('')+'</table>'}
+function drawTl(){
+  const cv=$('cv'),g=cv.getContext('2d'),W=cv.width,Hh=cv.height;g.clearRect(0,0,W,Hh);
+  const w=+$('win').value,all=frames.length?frames:[];if(!all.length){$('tlinfo').textContent='no frames';return}
+  const tmax=Math.max(...all.map(x=>x.t||x.at)),tmin=w?tmax-w:Math.min(...all.map(x=>x.t||x.at));
+  const lanes=[...new Set(all.filter(isData).map(x=>x.chr))];const LH=Math.min(60,(Hh-30)/Math.max(1,lanes.length));
+  const X=t=>20+(t-tmin)/(tmax-tmin||1)*(W-30);
+  g.font='11px monospace';
+  lanes.forEach((c,i)=>{g.fillStyle='#8aa0bd';g.fillText(c.slice(4,8),0,16+i*LH+LH/2)});
+  all.forEach(x=>{const t=x.t||x.at;if(t<tmin)return;if(x.k==='mark'){g.strokeStyle='#fbbf24';g.beginPath();g.moveTo(X(t),0);g.lineTo(X(t),Hh-16);g.stroke()}
+    else if(x.k==='op'){g.strokeStyle='#38bdf8';g.beginPath();g.moveTo(X(t),0);g.lineTo(X(t),Hh-16);g.stroke()}
+    else if(isData(x)){const i=lanes.indexOf(x.chr);g.fillStyle='#4ade80';g.fillRect(X(t)-1,10+i*LH,3,LH-8)}
+    else if(x.k==='err'){g.fillStyle='#f87171';g.fillRect(X(t)-1,Hh-14,3,10)}});
+  g.fillStyle='#8aa0bd';g.fillText(new Date(tmin).toLocaleTimeString(),20,Hh-2);g.fillText(new Date(tmax).toLocaleTimeString(),W-70,Hh-2);
+  $('tlinfo').textContent='lanes: '+lanes.length+' · rx frames in window: '+all.filter(x=>isData(x)&&(x.t||x.at)>=tmin).length+' · marks: '+all.filter(x=>x.k==='mark').length;
+}
+async function exportLog(){if(offline){dl(loaded.map(f=>JSON.stringify(f)).join('\n'));return}const r=await fetch('/api/export?sid='+encodeURIComponent(S.sid),{headers:H()});dl(await r.text())}
+function dl(t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/x-ndjson'}));a.download='ble-session-'+Date.now()+'.jsonl';a.click()}
 async function endSess(){if(confirm('End session?')){await fetch('/api/end?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H()});clearInterval(timer)}}
+async function loadFile(f){if(!f)return;const t=await f.text();loaded=t.trim().split('\n').map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(Boolean);$('rinfo').textContent=loaded.length+' frames loaded'}
+function replay(){if(!loaded.length)return;clearInterval(timer);offline=true;frames=[];draw();let i=0;const sp=+$('spd').value;const t0=loaded[0].t||loaded[0].at;const start=Date.now();
+  rp=setInterval(()=>{const el=(Date.now()-start)*sp;let c=0;while(i<loaded.length&&((loaded[i].t||loaded[i].at)-t0)<=el&&c<500){frames.push(loaded[i]);i++;c++}draw();$('rinfo').textContent='replay '+i+'/'+loaded.length;if(i>=loaded.length)clearInterval(rp)},200)}
+function stopReplay(){clearInterval(rp)}
 try{const s=JSON.parse(sessionStorage.getItem('s')||'null');if(s){$('sid').value=s.sid;$('code').value=s.code}}catch(e){}
 </script></body></html>
