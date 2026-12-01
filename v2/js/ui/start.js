@@ -33,7 +33,10 @@ function vStart(){
      <div class="mono note" style="margin:6px 0">שם: ${esc((S.dev&&S.dev.name)||'—')}<br>טביעת אצבע (בייטים ראשונים של Polaris IND): ${esc(r.fp||'לא נקלטה')}<br>${Object.entries(r.mfg||{}).map(([k,v])=>k+': '+esc(v)).join('<br>')}</div>
      ${W.step===2?`<p class="note">${a!=null&&a>-65?'<span class="ok">הקליטה חזקה, סביר שזה הבקר שלך.</span>':'<span class="warn">הקליטה חלשה. קרב את הטלפון ונסה שוב.</span>'} כדי לוודא: הרחק את הטלפון, ה-RSSI אמור לרדת.</p>
      <input id="wname" placeholder="שם לבקר (למשל: בקר 1)"><div class="row"><button class="b" onclick="wizSave()">שמור כ"שלי"</button><button class="b g" onclick="W.step=0;render()">נסה מחדש</button></div>`:''}`; })() : '';
-  return `<div class="card"><h2>התחלה מהירה</h2>
+  const nDev=Object.keys(Ident.d).length, grp=Ident.groups(), w=Ident.watch;
+  const status=`<div class="card"><h2>מצב כללי</h2><div class="grid"><div class="stat"><div class="v">${nDev}</div><div class="l">התקנים בטבלה</div></div><div class="stat"><div class="v">${grp.length}</div><div class="l">קבוצות טביעת אצבע${grp[0]?' (הגדולה: '+grp[0].ids.length+')':''}</div></div><div class="stat"><div class="v ${w.on?'ok':'warn'}">${w.on?'פעיל':'כבוי'}</div><div class="l">מעקב פרסומים</div></div><div class="stat"><div class="v">${S.logs.length}</div><div class="l">שורות בלוג (נשמר אוטומטית)</div></div></div>
+   <div class="row" style="margin-top:8px"><button class="b g" style="min-height:44px" onclick="go('scan')">טבלת התקנים</button><button class="b g" style="min-height:44px" onclick="scRestore()">שחזר התקנים שמורים</button></div></div>`;
+  return status+`<div class="card"><h2>התחלה מהירה</h2>
    <p class="note">שלב אחד אחרי השני. פתח את הדף ב-Bluefy.</p>${wiz}</div>
    ${mine.length?`<div class="card"><h2>הבקרים שלי</h2>${mine.map(k=>`<div class="item"><b>★ ${esc(k.label||k.name)}</b><div class="mono note">${esc(k.fp||'ללא טביעת אצבע, זיהוי לפי שם בלבד')}</div><button class="b s" onclick="pickMine('${esc(k.id)}')">אתר ובחר</button> <button class="b s g" onclick="delete S.known['${esc(k.id)}'].mine;persist();render()">הסר</button></div>`).join('')}
      <p class="note">"אתר ובחר" מסנן את חלון הבחירה כך שיראה רק את הבקר שלך (לפי טביעת האצבע), גם כשיש הרבה FCS בסביבה.</p></div>`:''}
