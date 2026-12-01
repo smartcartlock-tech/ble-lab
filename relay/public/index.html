@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BLE Console (phase 1, read-only)</title>
+<style>
+body{margin:0;background:#070b12;color:#e6edf6;font:14px system-ui,sans-serif;padding:10px}
+h2{font-size:15px;margin:0 0 6px}.card{background:#101826;border:1px solid #1d2a3f;border-radius:10px;padding:10px;margin:8px 0}
+input,select{background:#0b1220;color:#e6edf6;border:1px solid #28364d;border-radius:6px;padding:6px;margin:2px}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px 10px;margin:2px;cursor:pointer}button.g{background:#334155}button.r{background:#b91c1c}
+.mono{font:12px ui-monospace,monospace}.rx{color:#4ade80}.err{color:#f87171}.mark{color:#fbbf24;font-weight:700}.dim{color:#8aa0bd}
+#tbl{max-height:46vh;overflow:auto}.row{white-space:pre-wrap;word-break:break-all;border-bottom:1px solid #16213300}
+.const{color:#64748b}.counter{color:#38bdf8}.enum{color:#fbbf24}.varying{color:#f472b6}
+pre{white-space:pre-wrap;margin:4px 0}
+</style></head><body>
+<div class="card"><h2>Session</h2>
+<input id="sid" placeholder="session id" size="10"><input id="code" placeholder="code (6 digits)" size="10"><button onclick="join()">Join</button>
+<span id="stat" class="dim">not joined</span> <button class="g" onclick="exportLog()">Export JSONL</button> <button class="r" onclick="endSess()">End session</button>
+<div class="dim">Read-only phase: writes are refused by the relay and by the phone page.</div></div>
+<div class="card"><h2>Commands (read-only)</h2>
+<button onclick="op({type:'list'})">list</button><button onclick="op({type:'readall'})">read all</button><button onclick="op({type:'listenall'})">listen all</button>
+<input id="chr" placeholder="char uuid (e.g. 000036f6-0000-1000-8000-00805f9b34fb)" size="44"><button class="g" onclick="op({type:'read',chr:$('chr').value})">read</button><button class="g" onclick="op({type:'listen',chr:$('chr').value})">listen</button><button class="g" onclick="op({type:'unlisten',chr:$('chr').value})">unlisten</button>
+<br><input id="note" placeholder="mark note (e.g. RELEASE pressed on tablet)" size="40"><button onclick="op({type:'mark',note:$('note').value||'MARK'})">MARK</button>
+</div>
+<div class="card"><h2>Frames <span class="dim" id="cnt"></span></h2>
+<input id="flt" placeholder="filter (hex / char / text)" oninput="draw()"> <label><input type="checkbox" id="hideop" checked onchange="draw()">hide op echoes</label>
+<div id="tbl" class="mono"></div></div>
+<div class="card"><h2>Decode</h2><button onclick="analyze()">analyze rx frames</button> <select id="achr" onchange="analyze()"></select>
+<pre id="an" class="mono dim">Variability map, timing, checksum guess, diff of last two frames. Needs captured rx/read frames.</pre></div>
+<script src="/analysis.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);let S={sid:'',code:''},frames=[],last=0,timer=null;
+function H(){return {'x-code':S.code}}
+async function join(){S.sid=$('sid').value.trim();S.code=$('code').value.trim();sessionStorage.setItem('s',JSON.stringify(S));frames=[];last=0;clearInterval(timer);timer=setInterval(poll,700);poll()}
+async function poll(){
+  try{const r=await fetch('/api/frames?sid='+encodeURIComponent(S.sid)+'&since='+last,{headers:H()});
+    if(r.status===403){$('stat').textContent='auth failed (or locked for a few minutes)';return}
+    const j=await r.json();$('stat').textContent=(j.phone?'phone ONLINE':'phone offline')+' · expires '+new Date(j.expires).toLocaleTimeString();
+    if(j.frames.length){frames.push(...j.frames);last=j.frames[j.frames.length-1].n;draw()}}catch(e){$('stat').textContent='poll error '+e.message}
+}
+async function op(m){const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
+function draw(){
+  const f=$('flt').value.toLowerCase(),ho=$('hideop').checked;
+  const sel=frames.filter(x=>!(ho&&x.k==='op')&&(!f||JSON.stringify(x).toLowerCase().includes(f)));
+  $('cnt').textContent='('+sel.length+'/'+frames.length+')';
+  $('tbl').innerHTML=sel.slice(-300).reverse().map(x=>{
+    const t=new Date(x.t||x.at).toISOString().slice(11,23);
+    const c=x.k==='rx'||x.k==='read'?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
+    const body=x.hex!=null?x.hex+'  "'+(x.asc||'')+'"':x.k==='gatt'?JSON.stringify(x.map):x.k==='op'?JSON.stringify(x.op):(x.ev||x.msg||JSON.stringify(x));
+    return '<div class="row"><span class="dim">'+t+'</span> <b class="'+c+'">'+x.k+'</b> '+(x.chr?'<span class="dim">'+x.chr.slice(4,8)+'</span> ':'')+esc(body)+'</div>'}).join('');
+  const chs=[...new Set(frames.filter(x=>x.k==='rx'||x.k==='read').map(x=>x.chr))];const cur=$('achr').value;
+  $('achr').innerHTML='<option value="">all chars</option>'+chs.map(c=>'<option '+(c===cur?'selected':'')+' value="'+c+'">'+c.slice(4,8)+'</option>').join('');
+}
+function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function analyze(){
+  const c=$('achr').value;const fr=frames.filter(x=>(x.k==='rx'||x.k==='read')&&(!c||x.chr===c));
+  if(!fr.length){$('an').textContent='no rx/read frames yet';return}
+  let out='frames: '+fr.length+'\n\nTIMING '+JSON.stringify(A.timing(fr.filter(x=>x.k==='rx')))+'\n\nVARIABILITY (per length)\n';
+  A.varmap(fr).forEach(v=>{out+='len '+v.len+' ('+v.frames+' frames): '+v.bytes.map(b=>b.pos+':'+b.cls).join(' ')+'\n'});
+  out+='\nCHECKSUM CANDIDATES '+JSON.stringify(A.checksum(fr))+'\n';
+  if(fr.length>1){const a=fr[fr.length-2],b=fr[fr.length-1];out+='\nDIFF last two: '+JSON.stringify(A.diff(a.hex,b.hex))+'\n'}
+  $('an').textContent=out;
+}
+async function exportLog(){const r=await fetch('/api/export?sid='+encodeURIComponent(S.sid),{headers:H()});const b=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='ble-session-'+S.sid+'.jsonl';a.click()}
+async function endSess(){if(confirm('End session?')){await fetch('/api/end?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H()});clearInterval(timer)}}
+try{const s=JSON.parse(sessionStorage.getItem('s')||'null');if(s){$('sid').value=s.sid;$('code').value=s.code}}catch(e){}
+</script></body></html>
