@@ -49,5 +49,24 @@ A.checksum=function(frames){
   return {frames:rows.length,hits};
 };
 A.diff=function(a,b){const x=A.bytes(a),y=A.bytes(b),n=Math.max(x.length,y.length),d=[];for(let i=0;i<n;i++)if(x[i]!==y[i])d.push({pos:i,a:x[i],b:y[i]});return d};
+
+// field interpretations of one frame
+A.interp=function(hexs){const b=A.bytes(hexs),o=[];const dv=new DataView(new Uint8Array(b).buffer);
+  for(let i=0;i<b.length;i++){const r={pos:i,u8:b[i],bin:b[i].toString(2).padStart(8,'0')};
+    if(i+1<b.length){r.u16le=dv.getUint16(i,true);r.u16be=dv.getUint16(i,false)}
+    if(i+3<b.length){r.u32le=dv.getUint32(i,true);r.u32be=dv.getUint32(i,false)}o.push(r)}
+  return o};
+// frequency of first byte (opcode candidates) and of full frames
+A.freq=function(frames){const op={},full={};frames.forEach(f=>{const b=A.bytes(f.hex);const k=b.length?b[0].toString(16).padStart(2,'0'):'';op[k]=(op[k]||0)+1;full[f.hex]=(full[f.hex]||0)+1});
+  const srt=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,12);return {first_byte:srt(op),frames:srt(full)}};
+// does a field equal length? (byte i == total length or length-k)
+A.lengthField=function(frames){const res=[];const rows=frames.map(f=>A.bytes(f.hex)).filter(r=>r.length>2);if(rows.length<3)return res;
+  const maxp=Math.min(4,Math.min(...rows.map(r=>r.length)));
+  for(let p=0;p<maxp;p++)for(let k=0;k<=4;k++){const ok=rows.filter(r=>r[p]===r.length-k).length;if(ok/rows.length>=.9)res.push({pos:p,rule:'byte = frame length - '+k,fit:ok+'/'+rows.length})}return res};
+A.report=function(frames){const rx=frames.filter(f=>f.k==='rx'||f.k==='read');const out=['# BLE session analysis','frames rx/read: '+rx.length];
+  const by={};rx.forEach(f=>(by[f.chr]=by[f.chr]||[]).push(f));
+  Object.entries(by).forEach(([c,fr])=>{out.push('\n## char '+c.slice(4,8)+' ('+fr.length+' frames)');out.push('timing: '+JSON.stringify(A.timing(fr)));out.push('freq: '+JSON.stringify(A.freq(fr)));out.push('length field: '+JSON.stringify(A.lengthField(fr)));out.push('checksum: '+JSON.stringify(A.checksum(fr)));
+    A.varmap(fr).forEach(v=>out.push('len '+v.len+': '+v.bytes.map(x=>x.pos+':'+x.cls).join(' ')))});
+  return out.join('\n')};
 if(typeof module!=='undefined')module.exports=A;else root.A=A;
 })(typeof window!=='undefined'?window:globalThis);
