@@ -25,7 +25,7 @@ function opAuth(req,url){
 function push(s,f){f.n=++s.n;f.at=Date.now();s.frames.push(f);if(s.frames.length>MAXF)s.frames.splice(0,s.frames.length-MAXF)}
 function body(req){return new Promise((res,rej)=>{let b='';req.on('data',d=>{b+=d;if(b.length>MAXB){rej(new Error('big'));req.destroy()}});req.on('end',()=>res(b))})}
 function json(res,c,o){res.writeHead(c,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(o))}
-const OPS=new Set(['list','read','readall','listen','unlisten','listenall','disconnect','mark','ping']);
+const OPS=new Set(['list','read','readall','listen','unlisten','listenall','disconnect','mark','ping','scan','advwatch','connect']);
 const WOPS=new Set(['write']);
 const srv=http.createServer(async(req,res)=>{
   try{
@@ -41,7 +41,7 @@ const srv=http.createServer(async(req,res)=>{
     if(url.pathname==='/api/frames'){
       const s=opAuth(req,url); if(!s) return json(res,403,{error:'auth'});
       const since=+url.searchParams.get('since')||0;
-      return json(res,200,{frames:s.frames.filter(f=>f.n>since).slice(0,2000),last:s.n,phone:!!s.phone,expires:s.exp,armed:!!(s.armUntil&&s.armUntil>Date.now()),writes:s.writes||0,allow_write:ALLOW_WRITE});
+      return json(res,200,{frames:s.frames.filter(f=>f.n>since).slice(0,2000),last:s.n,phone:!!s.phone,nodes:Object.keys(s.nodes||{}),expires:s.exp,armed:!!(s.arm&&s.arm.phone>Date.now()),arm:s.arm||{},writes:s.writes||0,allow_write:ALLOW_WRITE});
     }
     if(url.pathname==='/api/op'&&req.method==='POST'){
       const s=opAuth(req,url); if(!s) return json(res,403,{error:'auth'});
@@ -49,7 +49,8 @@ const srv=http.createServer(async(req,res)=>{
       if(!m||typeof m.type!=='string') return json(res,400,{error:'type'});
       if(WOPS.has(m.type)){
         if(!ALLOW_WRITE) return json(res,403,{error:'writes disabled on this relay (ALLOW_WRITE off)'});
-        if(!s.armUntil||s.armUntil<Date.now()) return json(res,403,{error:'not armed: the phone owner must arm writes on the phone (10 min window)'});
+        const tgt=(typeof m.node==='string'&&m.node)?m.node:'phone';
+        if(!s.arm||!s.arm[tgt]||s.arm[tgt]<Date.now()) return json(res,403,{error:'not armed: the device owner must arm writes on the device ('+tgt+')'});
         if((s.writes||0)>=MAXW) return json(res,403,{error:'write limit reached for this session'});
         const hx=String(m.hex||'').trim().toLowerCase();
         if(!/^([0-9a-f]{2})( [0-9a-f]{2})*$/.test(hx)||hx.split(' ').length>MAXHEX) return json(res,400,{error:'hex must be 1-'+MAXHEX+' bytes like "aa 01"'});
@@ -58,8 +59,9 @@ const srv=http.createServer(async(req,res)=>{
         s.writes=(s.writes||0)+1;
       }
       if(!OPS.has(m.type)&&!WOPS.has(m.type)) return json(res,400,{error:'unknown op'});
-      if(!s.phone) return json(res,409,{error:'phone not connected'});
-      m.id=m.id||rnd(4); s.phone.send(JSON.stringify(m)); push(s,{k:'op',op:m});
+      const target=(typeof m.node==='string'&&m.node)?(s.nodes&&s.nodes[m.node]):s.phone;
+      if(!target) return json(res,409,{error:(m.node?'node '+m.node:'phone')+' not connected'});
+      m.id=m.id||rnd(4); target.send(JSON.stringify(m)); push(s,{k:'op',op:m});
       return json(res,200,{ok:true,id:m.id});
     }
     if(url.pathname==='/api/export'){
@@ -87,13 +89,19 @@ srv.on('upgrade',(req,sock,head)=>{
   if(url.pathname!=='/ws'||locked(i)){sock.destroy();return}
   const s=sessions.get(url.searchParams.get('sid')||'');
   if(!s||s.exp<Date.now()||!eq(url.searchParams.get('key')||'',s.key)){fail(i);sock.destroy();return}
+  const role=url.searchParams.get('role')==='node'?'node':'phone';
+  const nid=(url.searchParams.get('node')||'node').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,16)||'node';
   wss.handleUpgrade(req,sock,head,ws=>{
-    if(s.phone){try{s.phone.close()}catch(e){}}
-    s.phone=ws; push(s,{k:'gw',ev:'phone connected'});
+    s.nodes=s.nodes||{};s.arm=s.arm||{};
+    const src=role==='node'?nid:'phone';
+    if(role==='node'){ if(s.nodes[nid]){try{s.nodes[nid].close()}catch(e){}} s.nodes[nid]=ws; }
+    else { if(s.phone){try{s.phone.close()}catch(e){}} s.phone=ws; }
+    push(s,{k:'gw',ev:src+' connected',src});
     ws.on('message',d=>{let m;try{m=JSON.parse(d.toString())}catch(e){return}
-      if(m&&m.k==='arm'){s.armUntil=m.on?Date.now()+ARM_TTL:0;if(!m.on)s.armUntil=0;push(s,{k:'arm',on:!!m.on,until:s.armUntil,dev:String(m.dev||'').slice(0,16),t:Date.now()});return}
-      if(!m||typeof m.k!=='string')return; delete m.n; delete m.at; push(s,m)});
-    ws.on('close',()=>{if(s.phone===ws){s.phone=null;push(s,{k:'gw',ev:'phone disconnected'})}});
+      if(!m||typeof m.k!=='string')return;
+      if(m.k==='arm'){s.arm[src]=m.on?Date.now()+ARM_TTL:0;push(s,{k:'arm',on:!!m.on,until:s.arm[src],src,dev:String(m.dev||'').slice(0,24),t:Date.now()});return}
+      delete m.n; delete m.at; m.src=src; push(s,m)});
+    ws.on('close',()=>{ if(role==='node'){ if(s.nodes[nid]===ws){delete s.nodes[nid];s.arm[src]=0;push(s,{k:'gw',ev:src+' disconnected',src})} } else if(s.phone===ws){s.phone=null;s.arm.phone=0;push(s,{k:'gw',ev:'phone disconnected',src})} });
     ws.on('error',()=>{});
   });
 });
