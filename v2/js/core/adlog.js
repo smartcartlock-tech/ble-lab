@@ -159,7 +159,9 @@ function adGroups(){
 }
 function adSummary(){
   const devs=Object.values(AD.G), fps=new Set(devs.map(g=>g.fp).filter(Boolean));
-  return {browser_ids:devs.length, distinct_fp:fps.size, styles:Object.keys(adGroups()).length,
+  const adRecv=devs.reduce((a,g)=>a+(g.recv||0),0);
+  const rxN=(typeof S!=='undefined')?S.logs.filter(l=>l.kind==='RX').length:0;
+  return {RESULT: adRecv===0 ? 'NO ADVERTS RECEIVED: Bluefy delivered no advertisement events, so all zeros below are NOT a measurement. Use connect + notify capture (RX rows in the log): rx_notify_rows='+rxN : 'adverts received: '+adRecv, adverts_received:adRecv, rx_notify_rows:rxN, browser_ids:devs.length, distinct_fp:fps.size, styles:Object.keys(adGroups()).length,
     groups:Object.entries(adGroups()).map(([style,list])=>({style,devices:list.length,distinct_fp:new Set(list.map(g=>g.fp).filter(Boolean)).size,
       list:list.map(g=>({id:g.id.slice(0,10),name:g.name,fp:g.fp,first:g.first,last:g.last,recv:g.recv,rows:g.rows,payload_variants:Object.keys(g.vars).length,rssi_avg:g.rn?Math.round(g.rs/g.rn):null}))}))};
 }
