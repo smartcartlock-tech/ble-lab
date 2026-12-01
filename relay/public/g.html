@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BLE Gateway (קריאה בלבד)</title>
+<style>
+body{margin:0;background:#070b12;color:#e6edf6;font:16px system-ui,sans-serif;padding:12px}
+h1{font-size:20px;margin:0 0 8px}.card{background:#101826;border:1px solid #1d2a3f;border-radius:12px;padding:12px;margin:10px 0}
+button{background:#2563eb;color:#fff;border:0;border-radius:10px;padding:14px 16px;font-size:17px;margin:4px 0;width:100%}
+button.g{background:#334155}button.r{background:#b91c1c}button:disabled{opacity:.4}
+.big{font:700 34px ui-monospace,monospace;letter-spacing:4px;text-align:center;direction:ltr}
+.note{color:#9fb0c8;font-size:14px}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}
+.banner{background:#7f1d1d;color:#fff;padding:8px;border-radius:8px;text-align:center;font-weight:700}
+#log{font:12px ui-monospace,monospace;direction:ltr;text-align:left;max-height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-all}
+</style></head><body>
+<h1>BLE Gateway <small class="note">שלב 1: קריאה בלבד</small></h1>
+<div class="banner" id="ban" style="display:none">שליטה מרחוק פעילה (קריאה והאזנה בלבד, אין כתיבה)</div>
+<div class="card"><div class="note">פתח ב-Bluefy, מסך דלוק ובחזית. רק הבקר שאתה בוחר ידנית ברשימה. שום כתיבה לבקר בשלב הזה.</div>
+<button id="b1" onclick="startGw()">1. התחל שער</button>
+<div id="pair" style="display:none"><div class="note">קוד חיבור למפעיל (שלח לי):</div><div class="big" id="code"></div><div class="note" style="text-align:center">סשן: <span id="sid" dir="ltr"></span> · בתוקף שעתיים</div></div>
+<button id="b2" class="g" onclick="pick()" disabled>2. בחר בקר (FCS) והתחבר</button>
+<button id="b3" class="r" onclick="stopGw()" disabled>עצור הכל</button>
+<div class="note" id="st">לא פעיל</div></div>
+<div class="card"><div class="note">לוג מקומי</div><div id="log"></div><button class="g" onclick="dl()">שמור לוג (JSON)</button></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const SVC=[0x1800,0x1801,0x180a,0x180f,0xfee7,0xfcf1,0xfec7,0xfec8,0xfec9,0xfe59,0xfff0,0xffe0,0xffe5,0xfee0,0xfd00,0xfa00,0xff00,0xfe00,0xabf0,0xae00,0xa000,0xfb00,0xfc00].map(n=>BluetoothUUID.canonicalUUID(n))
+ .concat(['6e400001-b5a3-f393-e0a9-e50e24dcca9e','0000fee7-0000-1000-8000-00805f9b34fb']);
+let sess=null,ws=null,dev=null,srv=null,chars={},notif={},queue=[],local=[],stopped=false,backoff=500,wl=null;
+const hex=u=>Array.from(u,b=>b.toString(16).padStart(2,'0')).join(' ');
+const asc=u=>Array.from(u,b=>b>=32&&b<127?String.fromCharCode(b):'.').join('');
+function errText(e){if(e==null)return'unknown error (null)';if(typeof e==='string')return e;const n=e.name||(e.constructor&&e.constructor.name)||'',m=e.message||e.reason||'';let x=((n&&n!=='Object'?n:'')+' '+m).trim();if(!x){try{x='raw: '+JSON.stringify(e,Object.getOwnPropertyNames(e))}catch(_){x='raw: '+String(e)}}if(e.code!=null)x+=' (code '+e.code+')';return x}
+function say(t,c){const s=$('st');s.textContent=t;s.className='note '+(c||'')}
+function L(f){f.t=Date.now();f.p=Math.round(performance.now());local.push(f);if(local.length>5000)local.shift();
+  const d=$('log');d.textContent=(new Date(f.t).toLocaleTimeString()+' '+f.k+' '+(f.chr?f.chr.slice(4,8)+' ':'')+(f.hex||f.ev||f.msg||'')+'\n')+d.textContent.slice(0,6000);
+  send(f)}
+function send(f){const s=JSON.stringify(f);if(ws&&ws.readyState===1){try{ws.send(s);return}catch(e){}}queue.push(s);if(queue.length>5000)queue.shift()}
+function openWs(){
+  if(stopped||!sess)return;
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?sid='+sess.sid+'&key='+sess.key);
+  ws.onopen=()=>{backoff=500;say('שער מחובר למפעיל','ok');$('ban').style.display='block';while(queue.length&&ws.readyState===1)ws.send(queue.shift());send({k:'hello',t:Date.now(),ua:navigator.userAgent,secure:isSecureContext,bt:!!navigator.bluetooth,write:'disabled'})};
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}op(m)};
+  ws.onclose=()=>{$('ban').style.display='none';if(!stopped){say('השער התנתק, מנסה שוב…','warn');setTimeout(openWs,backoff);backoff=Math.min(backoff*2,8000)}};
+}
+async function startGw(){
+  try{const r=await fetch('/api/session',{method:'POST'});sess=await r.json();if(!sess.sid)throw new Error(sess.error||'no session')}catch(e){say('לא הצלחתי להתחיל: '+errText(e),'bad');return}
+  stopped=false;$('code').textContent=sess.code;$('sid').textContent=sess.sid;$('pair').style.display='block';$('b1').disabled=true;$('b2').disabled=false;$('b3').disabled=false;
+  try{wl=await navigator.wakeLock.request('screen')}catch(e){}
+  openWs();
+}
+function stopGw(){stopped=true;try{ws&&ws.close()}catch(e){}try{dev&&dev.gatt.connected&&dev.gatt.disconnect()}catch(e){}try{wl&&wl.release()}catch(e){}$('ban').style.display='none';$('b3').disabled=true;say('נעצר','warn')}
+async function pick(){
+  if(!navigator.bluetooth){say('אין Web Bluetooth. פתח ב-Bluefy.','bad');return}
+  try{
+    dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'FCS'},{services:[0xfee7]}],optionalServices:SVC});
+    L({k:'conn',ev:'chosen',name:dev.name||'',id:(dev.id||'').slice(0,8)});
+    dev.addEventListener('gattserverdisconnected',()=>{notif={};L({k:'conn',ev:'disconnected'});say('הבקר התנתק','warn')});
+    await connect();
+  }catch(e){if(e&&e.name==='NotFoundError')say('לא נבחר התקן','warn');else{L({k:'err',msg:'pick: '+errText(e)});say('שגיאה: '+errText(e),'bad')}}
+}
+async function connect(retry){
+  try{const t0=performance.now();srv=await dev.gatt.connect();L({k:'conn',ev:'connected',ms:Math.round(performance.now()-t0)});await discover();await listenAll();await readAll();say('מחובר ומאזין','ok')}
+  catch(e){L({k:'err',msg:'connect: '+errText(e)});if(!retry){await new Promise(r=>setTimeout(r,400));return connect(true)}say('חיבור נכשל: '+errText(e),'bad')}
+}
+async function discover(){
+  chars={};const map=[];let svcs=[];
+  try{svcs=await srv.getPrimaryServices()}catch(e){L({k:'err',msg:'getPrimaryServices: '+errText(e)})}
+  for(const s of svcs){const cs=[];try{for(const c of await s.getCharacteristics()){
+    const p=c.properties;const props=Object.keys({read:p.read,write:p.write,wnr:p.writeWithoutResponse,notify:p.notify,indicate:p.indicate}).filter(k=>({read:p.read,write:p.write,wnr:p.writeWithoutResponse,notify:p.notify,indicate:p.indicate})[k]);
+    let descs=[];try{descs=(await c.getDescriptors()).map(d=>d.uuid.slice(4,8))}catch(e){}
+    chars[c.uuid]=c;c.addEventListener('characteristicvaluechanged',ev=>{const u=new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset,ev.target.value.byteOffset+ev.target.value.byteLength));L({k:'rx',chr:c.uuid,len:u.length,hex:hex(u),asc:asc(u)})});
+    cs.push({uuid:c.uuid,props,descs})}}catch(e){L({k:'err',msg:'chars '+s.uuid+': '+errText(e)})}
+    map.push({uuid:s.uuid,chars:cs})}
+  L({k:'gatt',map});
+}
+async function listenOne(u){const c=chars[u];if(!c||notif[u])return;try{await c.startNotifications();notif[u]=1;L({k:'evt',ev:'notify on',chr:u})}catch(e){L({k:'err',chr:u,msg:'notify: '+errText(e)})}}
+async function listenAll(){const order=Object.keys(chars).sort((a,b)=>(b.includes('36f6'))-(a.includes('36f6')));for(const u of order){const p=chars[u].properties;if(p.notify||p.indicate)await listenOne(u)}}
+async function readOne(u){const c=chars[u];if(!c)return;try{const v=await c.readValue();const b=new Uint8Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength));L({k:'read',chr:u,len:b.length,hex:hex(b),asc:asc(b)})}catch(e){L({k:'err',chr:u,msg:'read: '+errText(e)})}}
+async function readAll(){for(const u of Object.keys(chars))if(chars[u].properties.read)await readOne(u)}
+async function op(m){
+  const a=(m.type||'');
+  try{
+    if(a==='ping')L({k:'ack',id:m.id,op:a,connected:!!(dev&&dev.gatt.connected),notifying:Object.keys(notif).length});
+    else if(a==='list')L({k:'ack',id:m.id,op:a,connected:!!(dev&&dev.gatt.connected),chars:Object.keys(chars),notifying:Object.keys(notif)});
+    else if(a==='read'){await readOne(String(m.chr||'').toLowerCase());L({k:'ack',id:m.id,op:a})}
+    else if(a==='readall'){await readAll();L({k:'ack',id:m.id,op:a})}
+    else if(a==='listen'){await listenOne(String(m.chr||'').toLowerCase());L({k:'ack',id:m.id,op:a})}
+    else if(a==='listenall'){await listenAll();L({k:'ack',id:m.id,op:a})}
+    else if(a==='unlisten'){const u=String(m.chr||'').toLowerCase();if(chars[u]&&notif[u]){await chars[u].stopNotifications();delete notif[u];L({k:'evt',ev:'notify off',chr:u})}L({k:'ack',id:m.id,op:a})}
+    else if(a==='disconnect'){dev&&dev.gatt.connected&&dev.gatt.disconnect();L({k:'ack',id:m.id,op:a})}
+    else if(a==='mark'){L({k:'mark',msg:String(m.note||'MARK').slice(0,200),src:'operator'});}
+    else L({k:'ack',id:m.id,op:a,refused:'writes and unknown ops are not allowed in phase 1'});
+  }catch(e){L({k:'err',id:m.id,msg:a+': '+errText(e)})}
+}
+function dl(){const b=new Blob([JSON.stringify(local)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='gateway-log-'+Date.now()+'.json';document.body.appendChild(a);a.click();a.remove()}
+</script></body></html>
