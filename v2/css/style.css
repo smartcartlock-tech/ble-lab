@@ -35,3 +35,20 @@ textarea{min-height:90px}
 .bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
 details summary{cursor:pointer;color:var(--tx);padding:4px 0}
 .note{font-size:12px;color:var(--dim);line-height:1.5}
+/* ---- Stream D additions ---- */
+html[dir=ltr] body{direction:ltr}
+.chip{background:var(--panel2);color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;min-height:40px}
+.chip.on{background:#0b2a3a;border-color:var(--ac);color:var(--ac)}
+.chip.on.RX{color:var(--ok);border-color:var(--ok)}.chip.on.TX{color:var(--warn);border-color:var(--warn)}.chip.on.ERR{color:var(--bad);border-color:var(--bad)}
+.log.mark{background:#3b1d0b;border-inline-start:4px solid var(--warn);padding-inline-start:6px;font-weight:700;color:#fde68a}
+.log.gap{background:#2a0f14;border-inline-start:4px solid var(--bad);padding-inline-start:6px;color:#fecaca}
+.log .rel{color:var(--warn);font-size:11px;margin-inline-start:6px}
+button.b.mk{background:var(--bad);color:#fff;min-height:52px;font-size:16px}
+button.b,.chip{min-height:44px}
+button.b.s{min-height:36px}
+#fab{position:fixed;inset-inline-start:8px;inset-inline-end:8px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:7;display:flex;gap:8px;justify-content:space-between;pointer-events:none;opacity:.94}
+#fab .fabb{pointer-events:auto}
+main{padding-bottom:70px}
+.fabb{border:0;border-radius:14px;padding:8px 14px;font-weight:800;font-size:14px;box-shadow:0 4px 18px #000a;min-height:44px}
+.fabb.rel{background:var(--bad);color:#fff}.fabb.opn{background:var(--ok);color:#04170f;font-size:13px}
+input[type=file]{padding:12px}
