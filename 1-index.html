@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b12">
+<title>BLE Lab – SmartCartLock</title>
+<style>
+:root{--bg:#070b12;--panel:#0e1624;--panel2:#142034;--line:#1f3050;--tx:#d8e4f5;--dim:#7e91ad;--ac:#22d3ee;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--pp:#a78bfa}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,"SF Pro Text",Segoe UI,Arial,sans-serif;font-size:15px}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:linear-gradient(#0a111d,#0a111dee);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:10px}
+header h1{font-size:16px;margin:0;flex:1;letter-spacing:.5px}
+header h1 small{color:var(--dim);font-weight:400;font-size:11px;display:block}
+.dot{width:10px;height:10px;border-radius:50%;background:#475569}.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+main{padding:12px;max-width:900px;margin:auto}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0a111df2;border-top:1px solid var(--line);display:flex;overflow-x:auto;padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:4px;z-index:6;backdrop-filter:blur(10px)}
+nav button{flex:0 0 auto;min-width:64px;background:none;border:0;color:var(--dim);font-size:11px;padding:6px 8px;border-radius:10px}
+nav button b{display:block;font-size:18px;font-weight:400}
+nav button.on{color:var(--ac);background:var(--panel2)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.card h2{margin:0 0 8px;font-size:14px;color:var(--ac);letter-spacing:.4px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.stat{background:var(--panel2);border-radius:10px;padding:10px}.stat .v{font-size:20px;font-weight:600}.stat .l{color:var(--dim);font-size:11px}
+button.b,.b{background:var(--ac);color:#04121a;border:0;border-radius:10px;padding:10px 14px;font-weight:700;font-size:14px}
+button.b.g{background:var(--panel2);color:var(--tx);border:1px solid var(--line)}
+button.b.r{background:var(--bad);color:#200}
+button.b.s{padding:6px 10px;font-size:12px}
+button:disabled{opacity:.4}
+input,select,textarea{width:100%;background:#09101b;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px;margin:4px 0}
+textarea{min-height:90px}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace;direction:ltr;unicode-bidi:plaintext;text-align:left;word-break:break-all}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:0 0 auto}.row>.f{flex:1}
+.dim{color:var(--dim)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.tag{display:inline-block;font-size:10px;padding:2px 6px;border-radius:6px;background:#1b2b47;color:var(--ac);margin:1px;direction:ltr}
+.tag.w{color:var(--warn)}.tag.n{color:var(--pp)}.tag.r{color:var(--ok)}
+.item{border-top:1px solid var(--line);padding:8px 0}.item:first-child{border-top:0}
+.log{font-size:12px;border-bottom:1px solid #12203a;padding:4px 0}
+.log .t{color:var(--dim)}.RX{color:var(--ok)}.TX{color:var(--warn)}.READ{color:var(--ac)}.EVT{color:var(--pp)}.ERR{color:var(--bad)}
+.hid{display:none}
+.chg{background:#7f1d1d;color:#fff;border-radius:3px}
+.bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+details summary{cursor:pointer;color:var(--tx);padding:4px 0}
+.note{font-size:12px;color:var(--dim);line-height:1.5}
+</style>
+</head>
+<body>
+<header><span class="dot" id="hdot"></span><h1>BLE Lab<small id="hsub">לא מחובר</small></h1><button class="b s" onclick="copyLog()">העתק לוג</button><button class="b g s" id="hdisc" onclick="disconnect()">נתק</button></header>
+<main id="main"></main>
+<nav id="nav"></nav>
+<script>
+"use strict";
+/* ============ state & storage ============ */
+const LS = {
+  get(k, d){ try { const v = localStorage.getItem('blelab.'+k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem('blelab.'+k, JSON.stringify(v)); } catch(e){} }
+};
+const S = {
+  tab:'start', dev:null, server:null, chars:[], services:[],
+  seen:{}, // id -> advert info
+  known: LS.get('known', {}), lib: LS.get('lib', []), seqs: LS.get('seqs', []), customUuids: LS.get('uuids', []),
+  logs: LS.get('logs', []), session: Date.now(), notifying:{}, snaps: LS.get('snaps', []),
+  armed:false, abort:false, selChar:null, listenOn:true, filterText:''
+};
+function persist(){ LS.set('known',S.known); LS.set('lib',S.lib); LS.set('seqs',S.seqs); LS.set('uuids',S.customUuids); LS.set('logs',S.logs.slice(-3000)); LS.set('snaps',S.snaps.slice(-30)); }
+
+/* ============ helpers ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hex = u8 => Array.from(u8, b => b.toString(16).padStart(2,'0')).join(' ');
+const asc = u8 => Array.from(u8, b => b>=32&&b<127 ? String.fromCharCode(b) : '·').join('');
+const dv2u8 = dv => new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+function parseHex(s){ const c = s.replace(/0x/gi,'').replace(/[^0-9a-fA-F]/g,''); if(!c.length||c.length%2) throw new Error('Hex חייב להיות מספר זוגי של ספרות'); const o=new Uint8Array(c.length/2); for(let i=0;i<o.length;i++) o[i]=parseInt(c.substr(i*2,2),16); return o; }
+function parseData(s, fmt){ return fmt==='hex' ? parseHex(s) : new TextEncoder().encode(s.replace(/\\r/g,'\r').replace(/\\n/g,'\n').replace(/\\0/g,'\0')); }
+function ints(u8){ const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength); const o=[]; if(u8.length>=1){o.push('u8='+dv.getUint8(0)); } if(u8.length>=2){o.push('u16le='+dv.getUint16(0,true)); o.push('u16be='+dv.getUint16(0,false));} if(u8.length>=4){o.push('u32le='+dv.getUint32(0,true)); o.push('f32le='+dv.getFloat32(0,true).toPrecision(5));} return o.join('  '); }
+const ts = t => new Date(t).toLocaleTimeString('he-IL',{hour12:false})+'.'+String(t%1000).padStart(3,'0');
+const short = u => { const m = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.exec(u); return m ? '0x'+m[1].toUpperCase() : u; };
+const NAMES = {'fee7':'FEE7 (שירות שנצפה בבקרים)','fcf1':'FCF1 (service data שנצפה)','fec7':'FEC7 (בדרך כלל write, לא מאומת)','fec8':'FEC8 (בדרך כלל indicate, לא מאומת)','fec9':'FEC9 (בדרך כלל read, לא מאומת)','1800':'Generic Access','1801':'Generic Attribute','180a':'Device Information','180f':'Battery','1802':'Immediate Alert','1803':'Link Loss','1804':'Tx Power','181c':'User Data','181a':'Environmental','fe59:':'', 'fe59':'Nordic Secure DFU','ffe0':'HM-10 style UART','fff0':'Vendor FFF0','6e400001-b5a3-f393-e0a9-e50e24dcca9e':'Nordic UART (NUS)','00001523-1212-efde-1523-785feabcd123':'Nordic LED Button','8ec90001-f315-4f60-9fb8-838830daea50':'Nordic Buttonless DFU','2a00':'Device Name','2a01':'Appearance','2a04':'Conn Params','2a19':'Battery Level','2a24':'Model No.','2a25':'Serial No.','2a26':'Firmware Rev','2a27':'Hardware Rev','2a28':'Software Rev','2a29':'Manufacturer','6e400002-b5a3-f393-e0a9-e50e24dcca9e':'NUS RX (write)','6e400003-b5a3-f393-e0a9-e50e24dcca9e':'NUS TX (notify)'};
+function nm(u){ const m=/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.exec(u); const k=m?m[1]:u; return NAMES[k]||''; }
+function toast(msg, cls){ const d=document.createElement('div'); d.textContent=msg; d.style.cssText='position:fixed;top:70px;left:12px;right:12px;z-index:20;background:#102038;border:1px solid var(--line);color:'+(cls==='bad'?'#f87171':cls==='ok'?'#34d399':'#d8e4f5')+';padding:10px;border-radius:10px;text-align:center'; document.body.appendChild(d); setTimeout(()=>d.remove(),3200); }
+
+function addLog(kind, chr, u8, extra){
+  const e = {t:Date.now(), s:S.session, dev:S.dev?(S.dev.name||S.dev.id):'', kind, chr:chr||'', hex:u8?hex(u8):'', ascii:u8?asc(u8):'', len:u8?u8.length:0, note:extra||''};
+  S.logs.push(e); if(S.logs.length>6000) S.logs.splice(0,500);
+  if(S.tab==='listen') renderLiveLog();
+  clearTimeout(addLog._p); addLog._p=setTimeout(persist,1500);
+}
+
+/* ============ capability check ============ */
+function caps(){
+  const b = navigator.bluetooth;
+  return {
+    webbt: !!b,
+    secure: window.isSecureContext,
+    adv: !!(window.BluetoothDevice && 'watchAdvertisements' in BluetoothDevice.prototype),
+    lescan: !!(b && b.requestLEScan),
+    getDevices: !!(b && b.getDevices),
+    ua: navigator.userAgent
+  };
+}
+
+/* ============ UUID list for optionalServices ============ */
+function canon(u){ u=String(u).trim().toLowerCase(); if(/^0x[0-9a-f]{4}$/.test(u)) return BluetoothUUID.canonicalUUID(parseInt(u,16)); if(/^[0-9a-f]{4}$/.test(u)) return BluetoothUUID.canonicalUUID(parseInt(u,16)); if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(u)) return u; return null; }
+function allServiceUuids(){
+  const set = new Set();
+  for(let i=0x1800;i<=0x185f;i++) set.add(BluetoothUUID.canonicalUUID(i));
+  [0xfee7,0xfcf1,0xfec7,0xfec8,0xfec9,0xfe59,0xfff0,0xfff1,0xffe0,0xffe5,0xfee0,0xfee7,0xfd00,0xfa00,0xff00,0xfe00,0xabf0,0xae00,0xae30,0xa000,0xa002,0xfb00,0xfc00,0xffd0,0xff10,0xff20].forEach(n=>set.add(BluetoothUUID.canonicalUUID(n)));
+  ['6e400001-b5a3-f393-e0a9-e50e24dcca9e','00001523-1212-efde-1523-785feabcd123','8ec90001-f315-4f60-9fb8-838830daea50','00010203-0405-0607-0809-0a0b0c0d1912','0000fee0-0000-3c00-8000-00805f9b34fb','f000ffc0-0451-4000-b000-000000000000','49535343-fe7d-4ae5-8fa9-9fafd205e455','0000ffe0-0000-1000-8000-00805f9b34fb'].forEach(u=>set.add(u));
+  S.customUuids.forEach(u=>{ const c=canon(u); if(c) set.add(c); });
+  return Array.from(set);
+}
+
+/* ============ scan / connect ============ */
+async function pickDevice(){
+  if(!navigator.bluetooth){ toast('הדפדפן הזה לא תומך ב-Web Bluetooth. פתח את הדף ב-Bluefy.','bad'); return; }
+  try{
+    const prefix = ($('#prefix')||{}).value||'';
+    const preset = ($('#preset')||{}).value||'fcs';
+    const opt = { optionalServices: allServiceUuids() };
+    if(prefix.trim()) opt.filters=[{namePrefix:prefix.trim()}];
+    else if(preset==='fcs') opt.filters=[{namePrefix:'FCS'},{services:[0xfee7]}];
+    else if(preset==='fee7') opt.filters=[{services:[0xfee7]}];
+    else if(preset==='fcf1') opt.filters=[{services:[0xfcf1]}];
+    else if(preset==='mfg') opt.filters=[{manufacturerData:[{companyIdentifier:0x0501}]}];
+    else opt.acceptAllDevices=true;
+    const d = await navigator.bluetooth.requestDevice(opt);
+    registerDevice(d);
+    toast('נבחר: '+(d.name||d.id),'ok');
+    render();
+  }catch(e){ if(e.name!=='NotFoundError') toast('סריקה נכשלה: '+e.message,'bad'); addLog('ERR','',null,'scan: '+e.name+' '+e.message); }
+}
+function registerDevice(d){
+  const rec = S.seen[d.id] || (S.seen[d.id]={id:d.id,name:d.name||'',rssi:null,uuids:[],mfg:{},sd:{},first:Date.now(),n:0,dev:d});
+  rec.dev=d; rec.name=d.name||rec.name;
+  const k = S.known[d.id] || (S.known[d.id]={id:d.id,name:d.name||'',first:Date.now(),count:0,uuids:[],note:''});
+  k.name=d.name||k.name; k.last=Date.now(); k.count++; persist();
+  S.dev = d;
+  if(!d._bound){
+    d._bound=true;
+    d.addEventListener('gattserverdisconnected', ()=>{ addLog('EVT','',null,'disconnected'); S.server=null; S.notifying={}; toast('התנתק','bad'); render(); });
+    if(d.watchAdvertisements){
+      d.addEventListener('advertisementreceived', ev=>{
+        const r=S.seen[d.id]; if(!r) return; r.rssi=ev.rssi; r.tx=ev.txPower; r.n++; r.last=Date.now();
+        (ev.uuids||[]).forEach(u=>{ if(!r.uuids.includes(u)) r.uuids.push(u); if(!S.customUuids.includes(u)){ S.customUuids.push(u); } const kk=S.known[d.id]; if(kk&&!kk.uuids.includes(u)) kk.uuids.push(u); });
+        if(ev.manufacturerData) ev.manufacturerData.forEach((v,k)=>{ const h=hex(dv2u8(v)); r.mfg['0x'+k.toString(16).padStart(4,'0')]=h; if(k===0x0501){ r.fp=h.split(' ').slice(0,6).join(' '); const kk=S.known[d.id]; if(kk&&!kk.fp) { kk.fp=r.fp; } } });
+        if(r.rssi!=null){ r.rs=r.rs||[]; r.rs.push(ev.rssi); if(r.rs.length>200) r.rs.shift(); }
+        if(ev.serviceData) ev.serviceData.forEach((v,k)=>{ r.sd[k]=hex(dv2u8(v)); });
+        if(S.tab==='scan') renderScanList();
+      });
+      d.watchAdvertisements().catch(e=>addLog('ERR','',null,'watchAdvertisements: '+e.message));
+    }
+  }
+}
+async function connect(){
+  const d=S.dev; if(!d){ toast('בחר התקן קודם'); return; }
+  try{
+    toast('מתחבר…');
+    const t0=performance.now();
+    S.server = await d.gatt.connect();
+    const dt = Math.round(performance.now()-t0);
+    addLog('EVT','',null,'connected in '+dt+'ms');
+    await discover();
+    toast('מחובר, '+dt+'ms','ok');
+  }catch(e){ toast('חיבור נכשל: '+e.name+' '+e.message,'bad'); addLog('ERR','',null,'connect: '+e.name+' '+e.message); }
+  render();
+}
+function disconnect(){ if(S.dev&&S.dev.gatt&&S.dev.gatt.connected) S.dev.gatt.disconnect(); }
+async function discover(){
+  S.services=[]; S.chars=[];
+  let svcs=[];
+  try{ svcs = await S.server.getPrimaryServices(); }catch(e){ addLog('ERR','',null,'getPrimaryServices: '+e.name+' '+e.message); }
+  for(const s of svcs){
+    const rec={uuid:s.uuid,svc:s,chars:[]};
+    try{
+      const cs = await s.getCharacteristics();
+      for(const c of cs){
+        const p=c.properties; const ch={uuid:c.uuid,svc:s.uuid,ch:c,props:{read:p.read,write:p.write,wnr:p.writeWithoutResponse,notify:p.notify,indicate:p.indicate,auth:p.authenticatedSignedWrites,bcast:p.broadcast,ext:p.reliableWrite},descs:[]};
+        try{ const ds=await c.getDescriptors(); for(const d of ds){ ch.descs.push({uuid:d.uuid,d}); } }catch(e){}
+        rec.chars.push(ch); S.chars.push(ch);
+        c.addEventListener('characteristicvaluechanged', ev=>{ const u8=dv2u8(ev.target.value); addLog('RX',c.uuid,new Uint8Array(u8)); });
+      }
+    }catch(e){ rec.err=e.name+': '+e.message; addLog('ERR',s.uuid,null,'chars: '+rec.err); }
+    S.services.push(rec);
+  }
+  const k=S.known[S.dev.id]; if(k){ k.services=S.services.map(s=>s.uuid); persist(); }
+  addLog('EVT','',null,'discovered '+S.services.length+' services, '+S.chars.length+' characteristics');
+}
+const findChar = u => S.chars.find(c=>c.uuid===u);
+async function readChar(u){
+  const c=findChar(u); if(!c) return;
+  try{ const v=await c.ch.readValue(); const u8=new Uint8Array(dv2u8(v)); addLog('READ',u,u8); return u8; }
+  catch(e){ addLog('ERR',u,null,'read: '+e.name+' '+e.message); toast('קריאה נכשלה: '+e.message,'bad'); }
+}
+async function toggleNotify(u){
+  const c=findChar(u); if(!c) return;
+  try{
+    if(S.notifying[u]){ await c.ch.stopNotifications(); delete S.notifying[u]; addLog('EVT',u,null,'notify off'); }
+    else { await c.ch.startNotifications(); S.notifying[u]=1; addLog('EVT',u,null,'notify on'); }
+  }catch(e){ addLog('ERR',u,null,'notify: '+e.name+' '+e.message); toast('האזנה נכשלה: '+e.message,'bad'); }
+  render();
+}
+async function listenAll(){ for(const c of S.chars){ if((c.props.notify||c.props.indicate)&&!S.notifying[c.uuid]){ try{ await c.ch.startNotifications(); S.notifying[c.uuid]=1; addLog('EVT',c.uuid,null,'notify on'); }catch(e){ addLog('ERR',c.uuid,null,'notify: '+e.message); } } } render(); }
+async function readAll(){ for(const c of S.chars) if(c.props.read) await readChar(c.uuid); render(); }
+async function writeChar(u, u8, mode){
+  const c=findChar(u); if(!c) throw new Error('מאפיין לא נמצא');
+  if(mode==='wnr'&&c.ch.writeValueWithoutResponse) await c.ch.writeValueWithoutResponse(u8);
+  else if(c.ch.writeValueWithResponse) await c.ch.writeValueWithResponse(u8);
+  else await c.ch.writeValue(u8);
+  addLog('TX',u,u8,mode);
+}
+
+/* ============ analysis ============ */
+function analyze(){
+  const by={};
+  S.logs.filter(l=>(l.kind==='RX'||l.kind==='READ')&&l.hex).forEach(l=>{ (by[l.chr]=by[l.chr]||[]).push(l); });
+  return Object.entries(by).map(([chr,arr])=>{
+    const uniq={}; arr.forEach(l=>uniq[l.hex]=(uniq[l.hex]||0)+1);
+    const lens={}; arr.forEach(l=>lens[l.len]=(lens[l.len]||0)+1);
+    const topLen=+Object.entries(lens).sort((a,b)=>b[1]-a[1])[0][0];
+    const same=arr.filter(l=>l.len===topLen).map(l=>l.hex.split(' '));
+    let mask='';
+    if(same.length>1) mask=same[0].map((_,i)=>same.every(r=>r[i]===same[0][i])?same[0][i]:'??').join(' ');
+    // intervals
+    const iv=[]; for(let i=1;i<arr.length;i++) iv.push(arr[i].t-arr[i-1].t);
+    const avg=iv.length?Math.round(iv.reduce((a,b)=>a+b,0)/iv.length):null;
+    const rep=Object.entries(uniq).filter(([,n])=>n>1).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    return {chr,total:arr.length,uniq:Object.keys(uniq).length,lens,mask,avg,rep,counter:detectCounter(same)};
+  });
+}
+function detectCounter(rows){ if(rows.length<3) return ''; const out=[]; const n=rows[0].length; for(let i=0;i<n;i++){ const vals=rows.map(r=>parseInt(r[i],16)); let inc=0; for(let j=1;j<vals.length;j++) if(((vals[j]-vals[j-1])&255)===1) inc++; if(inc>=vals.length-1-Math.floor(vals.length/5)&&inc>1) out.push(i); } return out.length?'ייתכן מונה/רצף בבייט '+out.join(','):''; }
+function diffHex(a,b){ const A=(a||'').split(' '),B=(b||'').split(' '); const n=Math.max(A.length,B.length); let o=''; for(let i=0;i<n;i++){ const x=A[i]||'--',y=B[i]||'--'; o+= x===y? x+' ' : '<span class="chg">'+y+'</span> '; } return o; }
+
+/* ============ export ============ */
+function csv(){ const h=['time_iso','session','device','kind','characteristic','len','hex','ascii','note']; const q=v=>'"'+String(v).replace(/"/g,'""')+'"'; return [h.join(',')].concat(S.logs.map(l=>[new Date(l.t).toISOString(),l.s,l.dev,l.kind,l.chr,l.len,l.hex,l.ascii,l.note].map(q).join(','))).join('\n'); }
+function profileJson(){
+  return JSON.stringify({exported:new Date().toISOString(), device:S.dev?{id:S.dev.id,name:S.dev.name}:null,
+    services:S.services.map(s=>({uuid:s.uuid,name:nm(s.uuid),chars:s.chars.map(c=>({uuid:c.uuid,name:nm(c.uuid),props:Object.keys(c.props).filter(k=>c.props[k])}))})),
+    knownDevices:S.known, advertisements:Object.values(S.seen).map(({dev,...r})=>r), analysis:analyze(), library:S.lib, sequences:S.seqs, snapshots:S.snaps, log:S.logs},null,1);
+}
+async function deliver(name, text, mime){
+  try{
+    const f=new File([text],name,{type:mime});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:name}); return; }
+  }catch(e){ if(e.name==='AbortError') return; }
+  try{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type:mime})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); toast('הקובץ נשמר/הורד','ok'); }
+  catch(e){ toast('הורדה נכשלה, השתמש בהעתק','bad'); }
+}
+async function copyText(t){ try{ await navigator.clipboard.writeText(t); toast('הועתק','ok'); }catch(e){ toast('העתקה נכשלה','bad'); } }
+
+
+function logText(){ return S.logs.map(l=>ts(l.t)+' '+l.kind+' '+(l.chr?short(l.chr).slice(0,8)+' ':'')+(l.hex?l.hex+'  "'+l.ascii+'"':l.note)).join('\n'); }
+function copyLog(){ if(!S.logs.length) return toast('הלוג ריק'); copyText(logText()); }
+function mineList(){ return Object.values(S.known).filter(k=>k.mine); }
+function fpBytes(fp){ return new Uint8Array(fp.split(' ').map(x=>parseInt(x,16))); }
+const W={step:0};
+async function wizFind(){
+  if(!navigator.bluetooth) return toast('צריך Bluefy (אין Web Bluetooth)','bad');
+  try{
+    const d=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'FCS'},{services:[0xfee7]}],optionalServices:allServiceUuids()});
+    registerDevice(d); const r=S.seen[d.id]; r.rs=[]; W.id=d.id; W.step=1; W.t0=Date.now(); render();
+    const iv=setInterval(()=>{ if(W.step!==1){clearInterval(iv);return;} if(Date.now()-W.t0>8000){ clearInterval(iv); W.step=2; } render(); },1000);
+  }catch(e){ if(e.name!=='NotFoundError') toast('נכשל: '+e.message,'bad'); }
+}
+function wizSave(){
+  const r=S.seen[W.id], k=S.known[W.id]; if(!k) return; const nm=($('#wname')||{}).value||'הבקר שלי';
+  k.mine=true; k.label=nm; if(r&&r.fp) k.fp=r.fp; persist(); W.step=0; toast('נשמר כשלך: '+nm,'ok'); render();
+}
+function avgRs(r){ return r&&r.rs&&r.rs.length? Math.round(r.rs.reduce((a,b)=>a+b,0)/r.rs.length):null; }
+async function pickMine(id){
+  const k=S.known[id]; if(!k) return;
+  try{
+    const f = k.fp ? [{manufacturerData:[{companyIdentifier:0x0501,dataPrefix:fpBytes(k.fp)}]}] : [{namePrefix:k.name||'FCS'}];
+    const d=await navigator.bluetooth.requestDevice({filters:f,optionalServices:allServiceUuids()});
+    registerDevice(d); toast('נבחר: '+(d.name||d.id.slice(0,8)),'ok'); render();
+  }catch(e){ if(e.name!=='NotFoundError') toast('נכשל: '+e.message,'bad'); else toast('לא נמצא. קרב את הטלפון לבקר.','bad'); }
+}
+function vStart(){
+  const mine=mineList();
+  const wiz = W.step===0 ? `<button class="b" style="width:100%;font-size:16px" onclick="wizFind()">1. מצא את הבקר שלי</button><p class="note">החזק את הטלפון צמוד לבקר שלך (כמה ס״מ). בחלון שייפתח בחר את ההתקן עם ה-RSSI החזק ביותר (קרוב ל-0, למשל -45 במקום -85).</p>`
+   : W.step>=1 ? (()=>{ const r=S.seen[W.id]||{}; const a=avgRs(r); return `<div class="stat"><div class="v ${a>-60?'ok':'warn'}">${a==null?'מודד…':a+' dBm'}</div><div class="l">RSSI ממוצע ${W.step===1?'(מודד 8 שניות, אל תזיז)':''}</div></div>
+     <div class="mono note" style="margin:6px 0">שם: ${esc((S.dev&&S.dev.name)||'—')}<br>טביעת אצבע (בייטים ראשונים של Polaris IND): ${esc(r.fp||'לא נקלטה')}<br>${Object.entries(r.mfg||{}).map(([k,v])=>k+': '+esc(v)).join('<br>')}</div>
+     ${W.step===2?`<p class="note">${a!=null&&a>-65?'<span class="ok">הקליטה חזקה, סביר שזה הבקר שלך.</span>':'<span class="warn">הקליטה חלשה. קרב את הטלפון ונסה שוב.</span>'} כדי לוודא: הרחק את הטלפון, ה-RSSI אמור לרדת.</p>
+     <input id="wname" placeholder="שם לבקר (למשל: בקר 1)"><div class="row"><button class="b" onclick="wizSave()">שמור כ"שלי"</button><button class="b g" onclick="W.step=0;render()">נסה מחדש</button></div>`:''}`; })() : '';
+  return `<div class="card"><h2>התחלה מהירה</h2>
+   <p class="note">שלב אחד אחרי השני. פתח את הדף ב-Bluefy.</p>${wiz}</div>
+   ${mine.length?`<div class="card"><h2>הבקרים שלי</h2>${mine.map(k=>`<div class="item"><b>★ ${esc(k.label||k.name)}</b><div class="mono note">${esc(k.fp||'ללא טביעת אצבע, זיהוי לפי שם בלבד')}</div><button class="b s" onclick="pickMine('${esc(k.id)}')">אתר ובחר</button> <button class="b s g" onclick="delete S.known['${esc(k.id)}'].mine;persist();render()">הסר</button></div>`).join('')}
+     <p class="note">"אתר ובחר" מסנן את חלון הבחירה כך שיראה רק את הבקר שלך (לפי טביעת האצבע), גם כשיש הרבה FCS בסביבה.</p></div>`:''}
+   <div class="card"><h2>שאר הצעדים</h2>
+    <div class="item">2. <button class="b s" onclick="connect()" ${S.dev?'':'disabled'}>התחבר</button> ואז מסך "התקן" ימפה את השירותים.</div>
+    <div class="item">3. <button class="b s" onclick="listenAll()" ${connected()?'':'disabled'}>האזן לכל</button> <button class="b s g" onclick="readAll()" ${connected()?'':'disabled'}>קרא הכל</button> ואז מסך "האזנה".</div>
+    <div class="item">4. <button class="b s" onclick="copyLog()">העתק לוג</button> <button class="b s g" onclick="go('exp')">CSV / JSON</button></div></div>
+   <div class="card"><h2>כל התקן שנקלט</h2><p class="note">כל "סרוק" מוסיף התקן לרשימה, עם מה שהוא משדר.</p><button class="b g" onclick="go('scan')">למסך הסריקה</button></div>`;
+}
+
+/* ============ UI ============ */
+const TABS=[['start','★','התחלה'],['dash','◈','מצב'],['scan','⌖','סריקה'],['dev','▤','התקן'],['proto','⌬','פרוטוקול'],['listen','◉','האזנה'],['send','➤','שליחה'],['hist','☰','היסטוריה'],['cmp','⇄','השוואה'],['exp','⇩','ייצוא']];
+function renderNav(){ $('#nav').innerHTML=TABS.map(([k,i,l])=>`<button class="${S.tab===k?'on':''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join(''); }
+function go(t){ S.tab=t; render(); window.scrollTo(0,0); }
+function render(){
+  renderNav();
+  const conn = S.server&&S.dev&&S.dev.gatt.connected;
+  $('#hdot').className='dot'+(conn?' on':''); $('#hsub').textContent = conn? 'מחובר: '+(S.dev.name||S.dev.id.slice(0,8)) : (S.dev?'נבחר: '+(S.dev.name||S.dev.id.slice(0,8)):'לא מחובר');
+  $('#hdisc').style.display=conn?'':'none';
+  const v={start:vStart,dash:vDash,scan:vScan,dev:vDev,proto:vProto,listen:vListen,send:vSend,hist:vHist,cmp:vCmp,exp:vExp}[S.tab]; $('#main').innerHTML=v();
+  if(S.tab==='listen') renderLiveLog(); if(S.tab==='scan') renderScanList();
+}
+const connected = () => S.server&&S.dev&&S.dev.gatt.connected;
+
+function vDash(){
+  const c=caps(), a=analyze();
+  const ok=(b,t)=>`<div class="item"><span class="${b?'ok':'bad'}">${b?'✔':'✘'}</span> ${t}</div>`;
+  return `<div class="card"><h2>מצב מערכת</h2><div class="grid">
+   <div class="stat"><div class="v">${Object.keys(S.known).length}</div><div class="l">התקנים מוכרים</div></div>
+   <div class="stat"><div class="v">${S.services.length}/${S.chars.length}</div><div class="l">שירותים / מאפיינים</div></div>
+   <div class="stat"><div class="v">${S.logs.length}</div><div class="l">רשומות לוג</div></div>
+   <div class="stat"><div class="v">${Object.keys(S.notifying).length}</div><div class="l">האזנות פעילות</div></div></div>
+   <div class="row" style="margin-top:10px"><button class="b" onclick="go('scan')">סריקה והתחברות</button>${connected()?'<button class="b g" onclick="go(\'dev\')">פרטי התקן</button>':''}</div></div>
+   <div class="card"><h2>יכולות הדפדפן הזה (נבדק בפועל)</h2>
+   ${ok(c.webbt,'Web Bluetooth זמין')}${ok(c.secure,'הקשר מאובטח (HTTPS)')}${ok(c.adv,'קריאת פרסומי BLE (RSSI, UUID מפורסמים) ל-watchAdvertisements')}${ok(c.lescan,'סריקה רציפה (requestLEScan)')}${ok(c.getDevices,'זיהוי מחדש של התקנים שאושרו (getDevices)')}
+   ${!c.webbt?'<p class="warn note">זה כנראה Safari. ל-Safari באייפון אין Web Bluetooth בכלל. פתח את אותה כתובת באפליקציית Bluefy (בחינם ב-App Store).</p>':''}
+   <p class="note">מגבלות iOS שאי אפשר לעקוף בדפדפן: אין כתובת MAC (רק מזהה פנימי של iOS), הבחירה בהתקן היא דרך חלון בחירה של הדפדפן ולא סריקה חופשית, ושירותי GATT נחשפים רק אם ה-UUID שלהם ברשימה שהדף מצהיר עליה מראש.</p></div>
+   ${a.length?'<div class="card"><h2>תובנות אחרונות</h2>'+a.slice(0,3).map(x=>`<div class="item mono">${esc(x.chr.slice(0,8))}: ${x.total} הודעות, ${x.uniq} ייחודיות ${x.counter?'<br>'+esc(x.counter):''}</div>`).join('')+'</div>':''}`;
+}
+function vScan(){
+  return `<div class="card"><h2>איתור התקן</h2>
+   <p class="note warn">בסביבה יש כמה בקרים (נצפו כמה התקני FCS). חבר רק את ההתקן שלך. בדוק לפי RSSI חזק כשהטלפון צמוד אליו.</p><p class="note">לחיצה פותחת חלון בחירה של הדפדפן עם כל התקני ה-BLE הקרובים. בחר את הבקר. הרשימה למטה מתעדכנת עם RSSI ופרסומים כל עוד הדפדפן תומך.</p>
+   <select id="preset"><option value="fcs">ברירת מחדל: שם FCS או שירות FEE7 (הבקרים שנצפו)</option><option value="fee7">רק שירות FEE7</option><option value="fcf1">רק שירות FCF1</option><option value="mfg">יצרן 0x0501 (Polaris IND)</option><option value="all">כל ההתקנים</option></select>
+   <input id="prefix" placeholder="או סינון לפי תחילת שם (עוקף את הבחירה)" class="mono">
+   <div class="row"><button class="b" onclick="pickDevice()">⌖ סרוק / בחר התקן</button>${S.dev?'<button class="b g" onclick="connect()">התחבר</button>':''}</div></div>
+   <div class="card"><h2>התקנים שנצפו בסשן</h2><div id="scanlist"></div></div>
+   <div class="card"><h2>התקנים מוכרים (נשמרו)</h2>${Object.values(S.known).map(k=>`<div class="item"><b>${esc(k.name||'(ללא שם)')}</b> <span class="dim mono">${esc(k.id.slice(0,12))}…</span><br><span class="note">נראה ${k.count} פעמים, אחרון ${k.last?new Date(k.last).toLocaleString('he-IL'):''}</span><input placeholder="הערה" value="${esc(k.note||'')}" onchange="S.known['${esc(k.id)}'].note=this.value;persist()"></div>`).join('')||'<span class="dim">אין עדיין</span>'}</div>
+   <div class="card"><h2>UUID מותאמים אישית</h2><p class="note">אם יודע (או מצאת) UUID של שירות, הוסף כאן. ה-UUID המפורסמים בפרסום של הבקר נוספים אוטומטית. השינוי נכנס לתוקף בסריקה הבאה.</p>
+   <input id="newuuid" class="mono" placeholder="0xFFE0 או 128-bit UUID"><button class="b g s" onclick="addUuid()">הוסף</button>
+   <div style="margin-top:6px">${S.customUuids.map(u=>`<span class="tag">${esc(u)}</span>`).join('')||'<span class="dim">אין</span>'}</div></div>`;
+}
+function addUuid(){ const v=$('#newuuid').value; const c=canon(v); if(!c) return toast('UUID לא תקין','bad'); if(!S.customUuids.includes(c)) S.customUuids.push(c); persist(); render(); }
+function renderScanList(){
+  const el=$('#scanlist'); if(!el) return;
+  const arr=Object.values(S.seen).sort((a,b)=>(b.rssi??-999)-(a.rssi??-999));
+  el.innerHTML=arr.map(r=>`<div class="item"><b>${S.known[r.id]&&S.known[r.id].mine?'★ '+esc(S.known[r.id].label)+' · ':''}${esc(r.name||'(ללא שם)')}</b> <span class="mono dim">${esc(r.id.slice(0,14))}</span>
+   <div>RSSI: <b class="${r.rssi>-60?'ok':r.rssi>-80?'warn':'bad'}">${r.rssi==null?'—':r.rssi+' dBm'}</b> ${r.tx!=null?'· Tx '+r.tx:''} · פרסומים: ${r.n}</div>
+   <div>${r.uuids.map(u=>`<span class="tag">${esc(short(u))}</span>`).join('')}</div>
+   ${Object.entries(r.mfg).map(([k,v])=>`<div class="mono note">mfg ${k}: ${esc(v)}</div>`).join('')}
+   <div class="row" style="margin-top:6px"><button class="b s" onclick="S.dev=S.seen['${esc(r.id)}'].dev;connect()">התחבר</button></div></div>`).join('')||'<span class="dim">עדיין לא נבחר התקן בסשן. לחץ סרוק.</span>';
+}
+function vDev(){
+  if(!S.dev) return '<div class="card">בחר התקן במסך הסריקה.</div>';
+  const r=S.seen[S.dev.id]||{};
+  return `<div class="card"><h2>${esc(S.dev.name||'(ללא שם)')}</h2>
+   <div class="mono note">id: ${esc(S.dev.id)}<br>RSSI: ${r.rssi==null?'—':r.rssi}</div>
+   <div class="row" style="margin-top:8px">${connected()?'<button class="b" onclick="readAll()">קרא הכל</button><button class="b g" onclick="listenAll()">האזן לכל ה-notify</button><button class="b r" onclick="disconnect()">נתק</button>':'<button class="b" onclick="connect()">התחבר</button>'}</div>
+   <div class="row" style="margin-top:8px"><button class="b g s" onclick="stability()">בדיקת יציבות (10 חיבורים)</button></div><div id="stab" class="note mono"></div></div>
+   ${S.services.map(s=>`<div class="card"><h2>${esc(short(s.uuid))} ${esc(nm(s.uuid))}</h2><div class="mono note">${esc(s.uuid)}</div>${s.err?'<div class="bad note">'+esc(s.err)+'</div>':''}
+   ${s.chars.map(c=>charCard(c)).join('')}</div>`).join('')||(connected()?'<div class="card warn">לא נחשפו שירותים. סביר שה-UUID של השירות לא ברשימה שהדף הצהיר עליה. ראה "פרוטוקול".</div>':'')}`;
+}
+function charCard(c){
+  const tags=Object.keys(c.props).filter(k=>c.props[k]).map(k=>`<span class="tag ${k==='write'||k==='wnr'?'w':k==='notify'||k==='indicate'?'n':'r'}">${k}</span>`).join('');
+  const last=[...S.logs].reverse().find(l=>l.chr===c.uuid&&l.hex);
+  return `<div class="item"><div class="mono">${esc(short(c.uuid))} <span class="dim">${esc(nm(c.uuid))}</span></div><div class="mono note">${esc(c.uuid)}</div><div>${tags}</div>
+   ${c.descs.length?'<div class="note">descriptors: '+c.descs.map(d=>esc(short(d.uuid))).join(', ')+'</div>':''}
+   ${last?`<div class="mono">${esc(last.hex)}<br><span class="dim">"${esc(last.ascii)}"</span></div>`:''}
+   <div class="row" style="margin-top:6px">${c.props.read?`<button class="b s g" onclick="readChar('${c.uuid}').then(render)">קרא</button>`:''}${(c.props.notify||c.props.indicate)?`<button class="b s ${S.notifying[c.uuid]?'':'g'}" onclick="toggleNotify('${c.uuid}')">${S.notifying[c.uuid]?'מאזין ✔':'האזן'}</button>`:''}${(c.props.write||c.props.wnr)?`<button class="b s g" onclick="S.selChar='${c.uuid}';go('send')">שלח…</button>`:''}</div></div>`;
+}
+async function stability(){
+  const el=$('#stab'); if(!S.dev) return; let ok=0,times=[]; el.textContent='רץ…';
+  try{ if(S.dev.gatt.connected) S.dev.gatt.disconnect(); }catch(e){}
+  for(let i=0;i<10;i++){ const t=performance.now(); try{ S.server=await S.dev.gatt.connect(); times.push(Math.round(performance.now()-t)); ok++; S.dev.gatt.disconnect(); }catch(e){ times.push('ERR'); } await new Promise(r=>setTimeout(r,500)); el.textContent='ניסיון '+(i+1)+'/10: '+times.join(', '); }
+  el.textContent='הצליחו '+ok+'/10 · זמני חיבור ms: '+times.join(', '); addLog('EVT','',null,'stability '+ok+'/10 '+times.join(','));
+}
+function vProto(){
+  const a=analyze();
+  const pairing = S.logs.filter(l=>l.kind==='ERR'&&/auth|encrypt|insufficient|permission|NotAllowed|Security/i.test(l.note));
+  return `<div class="card"><h2>ניתוח פרוטוקול</h2><p class="note">מבוסס על כל מה שנקלט (קריאות + notify). ככל שיש יותר דגימות, כך הניתוח טוב יותר. מסכה: ?? = בייט משתנה, ערך = בייט קבוע.</p></div>
+   ${a.map(x=>`<div class="card"><h2 class="mono">${esc(short(x.chr))} ${esc(nm(x.chr))}</h2>
+    <div>הודעות: <b>${x.total}</b> · ייחודיות: <b>${x.uniq}</b> · מרווח ממוצע: ${x.avg==null?'—':x.avg+'ms'}</div>
+    <div>אורכים: ${Object.entries(x.lens).map(([l,n])=>`<span class="tag">${l}B×${n}</span>`).join('')}</div>
+    ${x.mask?`<div class="mono" style="margin-top:6px">${esc(x.mask)}</div>`:''}
+    ${x.counter?`<div class="warn note">${esc(x.counter)}</div>`:''}
+    ${x.rep.length?'<div class="note">הודעות חוזרות:</div>'+x.rep.map(([h,n])=>`<div class="mono note">${n}× ${esc(h)}</div>`).join(''):''}</div>`).join('')||'<div class="card dim">אין עדיין נתונים. התחבר, לחץ "קרא הכל" ו"האזן לכל ה-notify", ואז הפעל את הבקר (למשל פתח/סגור מהאפליקציה המקורית אם יש).</div>'}
+   <div class="card"><h2>אבטחה ו-Pairing</h2>
+    <p class="note">iOS מבצע Pairing/Bonding בעצמו כשמאפיין דורש הצפנה: יקפוץ חלון מערכת לאישור או הקשת קוד. הדף לא יכול לראות מצב bonding ישירות, אלא רק להסיק משגיאות.</p>
+    ${pairing.length?pairing.slice(-5).map(l=>`<div class="warn note mono">${esc(l.chr.slice(0,8))} ${esc(l.note)}</div>`).join(''):'<div class="ok note">לא נרשמו שגיאות הרשאה/הצפנה.</div>'}
+    <div class="note">מאפיינים שהקריאה בהם נכשלה: ${S.logs.filter(l=>l.kind==='ERR'&&/^read/.test(l.note)).map(l=>'<span class="tag w">'+esc(short(l.chr))+'</span>').join('')||'אין'}</div></div>
+   <div class="card"><h2>אם לא נחשפו שירותים</h2><p class="note">הצהר על UUID בסרגל "סריקה". הדף מוסיף אוטומטית UUID שהבקר מפרסם. אם הבקר לא מפרסם אותם, צריך לדעת את ה-UUID (מהקושחה, מהחברה שבנתה, או מאפליקציית nRF Connect שמגלה הכל). זו מגבלה של Web Bluetooth, ולא של הכלי.</p></div>`;
+}
+function vListen(){
+  return `<div class="card"><h2>האזנה חיה</h2><div class="row"><button class="b" onclick="listenAll()">האזן לכל ה-notify</button><button class="b g" onclick="readAll()">קרא הכל</button><button class="b s" onclick="copyLog()">העתק לוג</button><button class="b g s" onclick="S.listenOn=!S.listenOn;render()">${S.listenOn?'השהה תצוגה':'המשך'}</button></div>
+   <input id="flt" placeholder="סינון (hex / UUID / טקסט)" class="mono" value="${esc(S.filterText)}" oninput="S.filterText=this.value;renderLiveLog()"></div>
+   <div class="card" id="live" style="max-height:60vh;overflow:auto"></div>`;
+}
+function renderLiveLog(){
+  const el=$('#live'); if(!el||!S.listenOn) return; const f=S.filterText.toLowerCase();
+  const rows=S.logs.filter(l=>!f||(l.hex+l.chr+l.ascii+l.note+l.kind).toLowerCase().includes(f)).slice(-120).reverse();
+  el.innerHTML=rows.map(l=>`<div class="log mono"><span class="t">${ts(l.t)}</span> <b class="${l.kind}">${l.kind}</b> <span class="dim">${esc(short(l.chr).slice(0,8))}</span> ${l.hex?esc(l.hex)+' <span class="dim">'+esc(l.ascii)+'</span>':esc(l.note)}</div>`).join('')||'<span class="dim">אין נתונים</span>';
+}
+function vSend(){
+  const w=S.chars.filter(c=>c.props.write||c.props.wnr);
+  return `<div class="card" style="border-color:${S.armed?'var(--warn)':'var(--line)'}"><h2>מצב בדיקה מבוקר</h2>
+   <p class="note warn">שליחה למאפיין לא מוכר עלולה להפעיל פיזית את המנעול או לשנות הגדרות. כל שליחה דורשת מצב בדיקה פעיל ואישור. בצע בדיקות כשהמנעול מחוץ לעגלה ובטוח להפעלה.</p>
+   <div class="row"><button class="b ${S.armed?'r':'g'}" onclick="S.armed=!S.armed;render()">${S.armed?'מצב בדיקה פעיל (לחץ לכיבוי)':'הפעל מצב בדיקה'}</button></div></div>
+   <div class="card"><h2>שליחת פקודה</h2>
+   <select id="sch">${w.map(c=>`<option value="${c.uuid}" ${S.selChar===c.uuid?'selected':''}>${esc(short(c.uuid))} ${esc(nm(c.uuid))} [${c.props.write?'write':''}${c.props.wnr?' wnr':''}]</option>`).join('')||'<option>אין מאפייני כתיבה (התחבר קודם)</option>'}</select>
+   <select id="sfmt"><option value="hex">HEX</option><option value="ascii">ASCII</option></select>
+   <input id="sdata" class="mono" placeholder="למשל: 01 A0 FF  או  OPEN\\r\\n">
+   <select id="smode"><option value="resp">Write with response</option><option value="wnr">Write without response</option></select>
+   <div class="row"><button class="b" onclick="doSend()">שלח</button><input id="sname" placeholder="שם לשמירה בספרייה" style="flex:1"><button class="b g" onclick="saveLib()">שמור</button></div></div>
+   <div class="card"><h2>ספריית פקודות</h2>${S.lib.map((x,i)=>`<div class="item"><b>${esc(x.name)}</b> <span class="mono note">${esc(short(x.chr).slice(0,8))} ${x.fmt} ${esc(x.data)}</span><div class="row"><button class="b s" onclick="runLib(${i})">שלח</button><button class="b s g" onclick="S.lib.splice(${i},1);persist();render()">מחק</button><label class="note"><input type="checkbox" ${x.ok?'checked':''} style="width:auto" onchange="S.lib[${i}].ok=this.checked;persist()"> עבד</label></div></div>`).join('')||'<span class="dim">ריק</span>'}</div>
+   <div class="card"><h2>רצפי בדיקה</h2><p class="note">שורה לכל צעד: שם פקודה מהספרייה, פסיק, השהיה במילישניות. לדוגמה: open,500</p>
+   <input id="qname" placeholder="שם הרצף"><textarea id="qsteps" class="mono" placeholder="open,500&#10;close,0"></textarea><button class="b g" onclick="saveSeq()">שמור רצף</button>
+   ${S.seqs.map((q,i)=>`<div class="item"><b>${esc(q.name)}</b> <span class="mono note">${esc(q.steps.join(' | '))}</span><div class="row"><button class="b s" onclick="runSeq(${i})">הרץ</button><button class="b s r" onclick="S.abort=true">עצור</button><button class="b s g" onclick="S.seqs.splice(${i},1);persist();render()">מחק</button></div></div>`).join('')}</div>`;
+}
+async function sendGuard(label){
+  if(!connected()){ toast('לא מחובר','bad'); return false; }
+  if(!S.armed){ toast('הפעל מצב בדיקה קודם','bad'); return false; }
+  return confirm('לשלוח ל-'+label+'?\nוודא שהמנעול בטוח להפעלה פיזית.');
+}
+async function doSend(){
+  const chr=$('#sch').value, fmt=$('#sfmt').value, mode=$('#smode').value;
+  try{ const u8=parseData($('#sdata').value,fmt); if(!(await sendGuard(short(chr)+': '+hex(u8)))) return; await writeChar(chr,u8,mode); toast('נשלח','ok'); }catch(e){ addLog('ERR',chr,null,'write: '+e.name+' '+e.message); toast('שליחה נכשלה: '+e.message,'bad'); }
+}
+function saveLib(){ const name=$('#sname').value.trim(); if(!name) return toast('תן שם'); try{ parseData($('#sdata').value,$('#sfmt').value); }catch(e){ return toast(e.message,'bad'); } S.lib.push({name,chr:$('#sch').value,fmt:$('#sfmt').value,data:$('#sdata').value,mode:$('#smode').value,ok:false}); persist(); render(); }
+async function runLib(i,skipGuard){ const x=S.lib[i]; try{ const u8=parseData(x.data,x.fmt); if(!skipGuard && !(await sendGuard(x.name+' ('+hex(u8)+')'))) return false; await writeChar(x.chr,u8,x.mode); if(!skipGuard) toast('נשלח','ok'); return true; }catch(e){ addLog('ERR',x.chr,null,'write: '+e.message); toast('נכשל: '+e.message,'bad'); return false; } }
+function saveSeq(){ const name=$('#qname').value.trim(); const steps=$('#qsteps').value.split('\n').map(s=>s.trim()).filter(Boolean); if(!name||!steps.length) return toast('חסר שם או צעדים'); S.seqs.push({name,steps}); persist(); render(); }
+async function runSeq(i){
+  const q=S.seqs[i]; if(!(await sendGuard('הרצף "'+q.name+'" ('+q.steps.length+' צעדים)'))) return; S.abort=false; addLog('EVT','',null,'sequence start '+q.name);
+  for(const st of q.steps){ if(S.abort){ toast('נעצר'); break; } const [n,d]=st.split(','); const idx=S.lib.findIndex(x=>x.name===n.trim()); if(idx<0){ toast('צעד לא נמצא: '+n,'bad'); break; } if(!(await runLib(idx,true))) break; await new Promise(r=>setTimeout(r,Math.max(0,parseInt(d)||0))); }
+  addLog('EVT','',null,'sequence end '+q.name); toast('הרצף הסתיים','ok');
+}
+function vHist(){
+  const sess={}; S.logs.forEach(l=>{ (sess[l.s]=sess[l.s]||[]).push(l); });
+  return `<div class="card"><h2>היסטוריית ניסויים</h2>${Object.entries(sess).reverse().map(([s,a])=>`<details><summary>${new Date(+s).toLocaleString('he-IL')} · ${a.length} רשומות · ${esc(a[0].dev)}</summary>${a.slice(-200).map(l=>`<div class="log mono"><span class="t">${ts(l.t)}</span> <b class="${l.kind}">${l.kind}</b> ${esc(short(l.chr).slice(0,8))} ${l.hex?esc(l.hex):esc(l.note)}</div>`).join('')}</details>`).join('')||'<span class="dim">אין</span>'}
+   <button class="b r s" style="margin-top:10px" onclick="if(confirm('למחוק את כל הלוג?')){S.logs=[];persist();render()}">מחק היסטוריה</button></div>`;
+}
+function vCmp(){
+  const s=S.snaps; const opts=s.map((x,i)=>`<option value="${i}">${esc(x.label)} (${new Date(x.t).toLocaleTimeString('he-IL')})</option>`).join('');
+  return `<div class="card"><h2>לפני / אחרי</h2><p class="note">צלם מצב (קריאת כל המאפיינים הניתנים לקריאה + הערך האחרון שהגיע ב-notify), בצע פעולה בבקר, צלם שוב והשווה.</p>
+   <input id="snl" placeholder="תווית (למשל: לפני פתיחה)"><button class="b" onclick="snap()">📸 צלם מצב</button></div>
+   <div class="card"><h2>השוואה</h2><select id="ca">${opts}</select><select id="cb">${opts}</select><button class="b g" onclick="doCmp()">השווה</button><div id="cres" style="margin-top:8px"></div></div>`;
+}
+async function snap(){
+  if(!connected()) return toast('לא מחובר','bad'); const vals={};
+  for(const c of S.chars){ if(c.props.read){ const u8=await readChar(c.uuid); if(u8) vals[c.uuid]=hex(u8); } else { const l=[...S.logs].reverse().find(l=>l.chr===c.uuid&&l.hex); if(l) vals[c.uuid]=l.hex+' (notify)'; } }
+  S.snaps.push({label:$('#snl').value||'snap '+(S.snaps.length+1),t:Date.now(),vals}); persist(); toast('נשמר','ok'); render();
+}
+function doCmp(){ const a=S.snaps[+$('#ca').value], b=S.snaps[+$('#cb').value]; if(!a||!b) return; const keys=[...new Set([...Object.keys(a.vals),...Object.keys(b.vals)])];
+  $('#cres').innerHTML=keys.map(k=>{ const same=a.vals[k]===b.vals[k]; return `<div class="item mono ${same?'dim':''}"><b>${esc(short(k).slice(0,8))}</b> ${same?'ללא שינוי':'<span class="warn">שונה</span>'}<br>A: ${esc(a.vals[k]||'—')}<br>B: ${same?esc(b.vals[k]||'—'):diffHex(a.vals[k],b.vals[k])}</div>`; }).join(''); }
+function vExp(){
+  return `<div class="card"><h2>ייצוא</h2><p class="note">${S.logs.length} רשומות. ב-iPhone ייפתח חלון שיתוף (שמור לקבצים / שלח בוואטסאפ).</p>
+   <div class="row"><button class="b" onclick="deliver('blelab-log.csv',csv(),'text/csv')">CSV</button><button class="b" onclick="deliver('blelab-profile.json',profileJson(),'application/json')">JSON מלא (פרופיל בקר)</button></div>
+   <div class="row" style="margin-top:8px"><button class="b" onclick="copyLog()">העתק לוג (טקסט)</button><button class="b g" onclick="copyText(csv())">העתק CSV</button><button class="b g" onclick="copyText(profileJson())">העתק JSON</button></div></div>
+   <div class="card"><h2>תצוגה מקדימה</h2><textarea class="mono" readonly style="min-height:200px">${esc(profileJson().slice(0,4000))}</textarea></div>`;
+}
+if('serviceWorker' in navigator){}
+render();
+</script>
+</body>
+</html>
