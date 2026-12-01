@@ -29,6 +29,10 @@ canvas{width:100%;height:220px;background:#0b1220;border-radius:6px}pre{white-sp
  <br><input id="chr" placeholder="char uuid or 4-hex (36f6)" size="30"><button class="g" onclick="op({type:'read',chr:full()})">read</button><button class="g" onclick="op({type:'listen',chr:full()})">listen</button><button class="g" onclick="op({type:'unlisten',chr:full()})">unlisten</button>
  <br><input id="note" placeholder="mark note" size="30"><button class="y" onclick="op({type:'mark',note:$('note').value||'MARK'})">MARK</button>
  <button class="y" onclick="op({type:'mark',note:'RELEASE pressed on tablet'})">MARK: release pressed</button><button class="y" onclick="op({type:'mark',note:'LOCK opened'})">MARK: lock opened</button></div>
+ <div class="card"><h2>Guarded write <span id="wst" class="dim"></span></h2>
+ <div class="dim">Off unless the phone owner arms it on the phone (10 min) and the relay has ALLOW_WRITE on. Each write pops a confirmation on the phone with your reason. Max 20 writes, 20 bytes each.</div>
+ <input id="whex" placeholder="hex bytes e.g. aa 01" size="24"><input id="wreason" placeholder="reason (shown on phone)" size="30"><select id="wmode"><option value="resp">with response</option><option value="wnr">without response</option></select>
+ <button class="y" onclick="op({type:'write',chr:full(),hex:$('whex').value,reason:$('wreason').value,mode:$('wmode').value})">Request write</button><div class="dim">uses the characteristic field above (e.g. 36f5)</div></div>
  <div class="card"><h2>Live stream <span class="dim" id="cnt"></span> <span id="nrx" class="dim"></span></h2>
  <input id="flt" placeholder="filter: hex / char / text" oninput="draw()"> <label><input type="checkbox" id="hideop" checked onchange="draw()">hide op echoes</label> <label><input type="checkbox" id="onlyrx" onchange="draw()">only rx/read</label>
  <div id="live" class="mono"></div></div>
@@ -60,7 +64,7 @@ async function join(){offline=false;S.sid=$('sid').value.trim();S.code=$('code')
 async function poll(){
   try{const r=await fetch('/api/frames?sid='+encodeURIComponent(S.sid)+'&since='+last,{headers:H()});
     if(r.status===403){$('stat').textContent='auth failed or locked a few minutes';return}
-    const j=await r.json();$('dot').className='dot'+(j.phone?' on':'');$('stat').textContent=(j.phone?'phone online':'phone offline')+' · until '+new Date(j.expires).toLocaleTimeString();
+    const j=await r.json();$('dot').className='dot'+(j.phone?' on':'');if($('wst'))$('wst').textContent=j.allow_write?(j.armed?'ARMED · writes '+j.writes:'relay allows, phone not armed'):'relay: writes OFF';$('stat').textContent=(j.phone?'phone online':'phone offline')+' · until '+new Date(j.expires).toLocaleTimeString();
     if(j.frames.length){frames.push(...j.frames);last=j.frames[j.frames.length-1].n;draw();if($('t-time').classList.contains('a'))drawTl()}}catch(e){$('stat').textContent='poll error '+e.message}
 }
 async function op(m){if(offline)return alert('offline replay mode');const r=await fetch('/api/op?sid='+encodeURIComponent(S.sid),{method:'POST',headers:H(),body:JSON.stringify(m)});const j=await r.json();if(!r.ok)alert(j.error)}
@@ -72,7 +76,7 @@ function draw(){
   $('nrx').textContent=rxN?('rx frames: '+rxN):'no rx frames yet (controller silent, or not subscribed)';
   const prev={};
   const rows=sel.slice(-400).map(x=>{
-    const t=new Date(x.t||x.at).toISOString().slice(11,23),c=isData(x)?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
+    const t=new Date(x.t||x.at).toISOString().slice(11,23),c=x.k==='tx'?'mark':isData(x)?'rx':x.k==='err'?'err':x.k==='mark'?'mark':'dim';
     let body;
     if(x.hex!=null){const cur=A.bytes(x.hex),pv=prev[x.chr]?A.bytes(prev[x.chr]):[];body=cur.map((v,i)=>{const h=v.toString(16).padStart(2,'0');return pv.length&&pv[i]!==v?'<span class="ch">'+h+'</span>':h}).join(' ')+'  <span class="dim">"'+esc(x.asc||'')+'"</span>';prev[x.chr]=x.hex}
     else body=esc(x.k==='gatt'?JSON.stringify(x.map):x.k==='op'?JSON.stringify(x.op):(x.ev||x.msg||JSON.stringify(x)));
