@@ -42,7 +42,7 @@ async function pickDevice(){
     registerDevice(d);
     toast('נבחר: '+(d.name||d.id),'ok');
     render();
-  }catch(e){ if(e.name!=='NotFoundError') toast('סריקה נכשלה: '+e.message,'bad'); addLog('ERR','',null,'scan: '+e.name+' '+e.message); }
+  }catch(e){ if(e&&e.name!=='NotFoundError') toast('סריקה נכשלה: '+errText(e),'bad'); addLog('ERR','',null,'scan: '+errText(e)); }
 }
 function registerDevice(d){
   const rec = S.seen[d.id] || (S.seen[d.id]={id:d.id,name:d.name||'',rssi:null,uuids:[],mfg:{},sd:{},first:Date.now(),n:0,dev:d});
@@ -66,7 +66,16 @@ function registerDevice(d){
     }
   }
 }
-async function connect(){
+function errText(e){
+  if(e==null) return 'unknown error (null)';
+  if(typeof e==='string') return e;
+  const n=e.name||e.constructor&&e.constructor.name||'', m=e.message||e.reason||'';
+  let x=((n&&n!=='Object'?n:'')+' '+m).trim();
+  if(!x){ try{ x='raw: '+JSON.stringify(e,Object.getOwnPropertyNames(e)); }catch(_){ x='raw: '+String(e); } }
+  if(e.code!=null) x+=' (code '+e.code+')';
+  return x;
+}
+async function connect(retry){
   const d=S.dev; if(!d){ toast('בחר התקן קודם'); return; }
   try{
     toast('מתחבר…');
@@ -76,14 +85,34 @@ async function connect(){
     addLog('EVT','',null,'connected in '+dt+'ms');
     await discover();
     toast('מחובר, '+dt+'ms','ok');
-  }catch(e){ toast('חיבור נכשל: '+e.name+' '+e.message,'bad'); addLog('ERR','',null,'connect: '+e.name+' '+e.message); }
+  }catch(e){
+    const tx=errText(e);
+    addLog('ERR','',null,'connect: '+tx);
+    if(!retry){ addLog('EVT','',null,'retrying connect once'); await new Promise(r=>setTimeout(r,400)); return connect(true); }
+    toast('חיבור נכשל: '+tx,'bad');
+  }
+  render();
+}
+/* one tap: choose (FCS filter), connect, discover, auto-subscribe to all notify characteristics (36F6 first) */
+async function connectAndListen(){
+  if(!S.dev || !(S.dev.gatt&&S.dev.gatt.connected)){
+    if(!S.dev || !(S.dev.gatt&&S.dev.gatt.connected)) await pickDevice();
+    if(!S.dev) return;
+    await connect();
+  }
+  if(!connected()) return;
+  S.chars.sort((a,b)=>(b.uuid.indexOf('36f6')>=0)-(a.uuid.indexOf('36f6')>=0));
+  await listenAll();
+  const n=Object.keys(S.notifying).length;
+  addLog('EVT','',null,'auto-listen: '+n+' notify characteristic(s) on. Waiting for data (do a release on the tablet now)');
+  toast(n?('מאזין ל-'+n+' מאפיינים'):'אין מאפיין notify','ok');
   render();
 }
 function disconnect(){ if(S.dev&&S.dev.gatt&&S.dev.gatt.connected) S.dev.gatt.disconnect(); }
 async function discover(){
   S.services=[]; S.chars=[];
   let svcs=[];
-  try{ svcs = await S.server.getPrimaryServices(); }catch(e){ addLog('ERR','',null,'getPrimaryServices: '+e.name+' '+e.message); }
+  try{ svcs = await S.server.getPrimaryServices(); }catch(e){ addLog('ERR','',null,'getPrimaryServices: '+errText(e)); }
   for(const s of svcs){
     const rec={uuid:s.uuid,svc:s,chars:[]};
     try{
@@ -111,7 +140,7 @@ async function toggleNotify(u){
   try{
     if(S.notifying[u]){ await c.ch.stopNotifications(); delete S.notifying[u]; addLog('EVT',u,null,'notify off'); }
     else { await c.ch.startNotifications(); S.notifying[u]=1; addLog('EVT',u,null,'notify on'); }
-  }catch(e){ addLog('ERR',u,null,'notify: '+e.name+' '+e.message); toast('האזנה נכשלה: '+e.message,'bad'); }
+  }catch(e){ addLog('ERR',u,null,'notify: '+errText(e)); toast('האזנה נכשלה: '+errText(e),'bad'); }
   render();
 }
 async function listenAll(){ for(const c of S.chars){ if((c.props.notify||c.props.indicate)&&!S.notifying[c.uuid]){ try{ await c.ch.startNotifications(); S.notifying[c.uuid]=1; addLog('EVT',c.uuid,null,'notify on'); }catch(e){ addLog('ERR',c.uuid,null,'notify: '+e.message); } } } render(); }
