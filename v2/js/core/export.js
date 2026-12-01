@@ -49,7 +49,7 @@ async function buildJson(range){
     device:S.dev?{id:S.dev.id,name:S.dev.name}:null,
     services:S.services.map(s=>({uuid:s.uuid,name:nm(s.uuid),chars:s.chars.map(c=>({uuid:c.uuid,name:nm(c.uuid),props:Object.keys(c.props).filter(k=>c.props[k])}))})),
     sessions:sess, knownDevices:S.known, advertisements:Object.values(S.seen).map(({dev,...r})=>r), analysis,
-    library:S.lib, sequences:S.seqs, snapshots:S.snaps,
+    library:S.lib, sequences:S.seqs, snapshots:S.snaps, qr:(typeof QR!=='undefined'?QR.exportData():null),
     annotations:rows.filter(r=>ann[r.id]).map(r=>({t:r.t,s:r.s,kind:r.kind,chr:r.chr,hex:r.hex,star:ann[r.id].star,note:ann[r.id].note})),
     log:rows.map(({id,imp,...r})=>r)}, null, 1);
 }
@@ -125,6 +125,7 @@ async function importText(text, name){
   const t=text.trim();
   if(t[0]==='{'||t[0]==='['){
     const j=JSON.parse(t); logs=Array.isArray(j)?j:(j.log||j.logs); sessions=j.sessions||[];
+    try{ if(j.qr&&j.qr.qrRegistry&&typeof QR!=='undefined'){ Object.keys(j.qr.qrRegistry).forEach(k=>{ if(!QR.REG[k]) QR.REG[k]=j.qr.qrRegistry[k]; }); QR.save(); } }catch(e){}
     if(!Array.isArray(logs)) throw new Error(T('impNoLog'));
   } else {
     const rows=parseCsv(t); const h=rows.shift()||[]; const ix=n=>h.indexOf(n);
